@@ -12,7 +12,7 @@ import java.util.Optional;
 public class ShowDAO {
 
     public int addShow(Show show) {
-        String sql = "INSERT INTO shows (movie_id, theatre_id, screen_id, show_date, show_time, ticket_price, premium_price, vip_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO shows (movie_id, theatre_id, screen_id, show_date, show_time, ticket_price, premium_price, vip_price, end_time, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
 
@@ -24,6 +24,12 @@ public class ShowDAO {
             stmt.setBigDecimal(6, show.getTicketPrice());
             stmt.setObject(7, show.getPremiumPrice(), java.sql.Types.DECIMAL);
             stmt.setObject(8, show.getVipPrice(), java.sql.Types.DECIMAL);
+            if (show.getEndTime() != null) {
+                stmt.setTime(9, Time.valueOf(show.getEndTime()));
+            } else {
+                stmt.setNull(9, java.sql.Types.TIME);
+            }
+            stmt.setString(10, show.getStatus() != null ? show.getStatus() : "ACTIVE");
 
             int affectedRows = stmt.executeUpdate();
             if (affectedRows > 0) {
@@ -217,7 +223,7 @@ public class ShowDAO {
     }
 
     public boolean updateShow(Show show) {
-        String sql = "UPDATE shows SET movie_id = ?, theatre_id = ?, screen_id = ?, show_date = ?, show_time = ?, ticket_price = ?, premium_price = ?, vip_price = ? WHERE show_id = ?";
+        String sql = "UPDATE shows SET movie_id = ?, theatre_id = ?, screen_id = ?, show_date = ?, show_time = ?, ticket_price = ?, premium_price = ?, vip_price = ?, end_time = ?, status = ? WHERE show_id = ?";
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, show.getMovieId());
@@ -228,7 +234,13 @@ public class ShowDAO {
             stmt.setBigDecimal(6, show.getTicketPrice());
             stmt.setObject(7, show.getPremiumPrice(), java.sql.Types.DECIMAL);
             stmt.setObject(8, show.getVipPrice(), java.sql.Types.DECIMAL);
-            stmt.setInt(9, show.getShowId());
+            if (show.getEndTime() != null) {
+                stmt.setTime(9, Time.valueOf(show.getEndTime()));
+            } else {
+                stmt.setNull(9, java.sql.Types.TIME);
+            }
+            stmt.setString(10, show.getStatus() != null ? show.getStatus() : "ACTIVE");
+            stmt.setInt(11, show.getShowId());
             return stmt.executeUpdate() > 0;
         } catch (SQLException e) {
             e.printStackTrace();
@@ -259,6 +271,12 @@ public class ShowDAO {
         );
         show.setPremiumPrice(rs.getBigDecimal("premium_price"));
         show.setVipPrice(rs.getBigDecimal("vip_price"));
+        try {
+            Time endTime = rs.getTime("end_time");
+            if (endTime != null) show.setEndTime(endTime.toLocalTime());
+            String status = rs.getString("status");
+            if (status != null) show.setStatus(status);
+        } catch (SQLException ignore) {}
         // Phase 5: screen_id
         try {
             int screenId = rs.getInt("screen_id");

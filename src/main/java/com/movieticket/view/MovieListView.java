@@ -25,6 +25,7 @@ public class MovieListView extends JPanel {
     private JComboBox<String> dateFilterCombo;
 
     // Hero Section
+    private JPanel heroContainer;
     private JPanel heroPanel;
     private JLabel heroTitleLabel;
     private JLabel heroPlotLabel;
@@ -34,15 +35,32 @@ public class MovieListView extends JPanel {
     private JButton btnBookTickets;
     private JButton btnFavorite;
 
-    // Movies Grid
+    // Search Results Section
+    private JPanel searchResultsContainer;
+    private com.movieticket.view.components.ResponsiveGridPanel searchResultsGridPanel;
+
+    // 5 Main Movie Sections
+    private JPanel nowShowingContainer;
+    private com.movieticket.view.components.ResponsiveGridPanel nowShowingGridPanel;
+
+    private JPanel latestReleasesContainer;
+    private com.movieticket.view.components.ResponsiveGridPanel latestReleasesGridPanel;
+
+    private JPanel upcomingContainer;
+    private com.movieticket.view.components.ResponsiveGridPanel upcomingGridPanel;
+
+    private JPanel indianCinemaContainer;
+    private com.movieticket.view.components.ResponsiveGridPanel indianCinemaGridPanel;
+
+    private JPanel popularContainer;
+    private com.movieticket.view.components.ResponsiveGridPanel popularGridPanel;
+
+    // Legacy fields for backward compatibility
     private com.movieticket.view.components.ResponsiveGridPanel nowPlayingGridPanel;
     private com.movieticket.view.components.ResponsiveGridPanel recommendedGridPanel;
-
-    // Legacy fields needed by controller (temporarily returning nowPlaying grid for backward compatibility)
     private com.movieticket.view.components.ResponsiveGridPanel moviesGridPanel;
     private com.movieticket.view.components.ResponsiveGridPanel topRatedGridPanel;
-    private com.movieticket.view.components.ResponsiveGridPanel upcomingGridPanel;
-    private com.movieticket.view.components.ResponsiveGridPanel popularGridPanel;
+    private boolean heroVisible = false;
 
     public MovieListView() {
         setLayout(new BorderLayout(0, 0));
@@ -91,38 +109,59 @@ public class MovieListView extends JPanel {
         controlsBar.setOpaque(false);
         controlsBar.setBorder(new EmptyBorder(25, 40, 25, 40));
 
+        searchField = new JTextField();
+        ThemeManager.styleTextField(searchField);
+        searchField.setPreferredSize(new Dimension(200, 40));
+        searchField.putClientProperty("JTextField.placeholderText", "Search titles or actors...");
+        controlsBar.add(searchField);
 
+        searchButton = new JButton("Search");
+        searchButton.setIcon(FontIcon.of(FontAwesomeSolid.SEARCH, 12, Color.WHITE));
+        ThemeManager.stylePrimaryButton(searchButton);
+        searchButton.setPreferredSize(new Dimension(95, 40));
+        controlsBar.add(searchButton);
 
         genreFilterCombo = new JComboBox<>(new String[]{
-                "Genre", "Action", "Biography", "Comedy", "Drama", "Horror", "Romance", "Sci-Fi", "Thriller", "Adventure"
+                "All Genres", "Action", "Adventure", "Animation", "Biography", "Comedy", "Crime", "Drama", "Family", "Fantasy", "Horror", "Romance", "Sci-Fi", "Thriller"
         });
         ThemeManager.styleComboBox(genreFilterCombo);
-        genreFilterCombo.setPreferredSize(new Dimension(120, 40));
+        genreFilterCombo.setPreferredSize(new Dimension(130, 40));
         controlsBar.add(genreFilterCombo);
 
         languageFilterCombo = new JComboBox<>(new String[]{
-                "Language", "English", "Hindi", "Tamil", "Telugu", "Kannada", "Malayalam"
+                "All Languages", "Hindi", "Tamil", "Telugu", "Malayalam", "Kannada", "English"
         });
         ThemeManager.styleComboBox(languageFilterCombo);
-        languageFilterCombo.setPreferredSize(new Dimension(120, 40));
+        languageFilterCombo.setPreferredSize(new Dimension(135, 40));
         controlsBar.add(languageFilterCombo);
         
         dateFilterCombo = new JComboBox<>(new String[]{"Date", "Today", "Tomorrow", "Weekend"});
         ThemeManager.styleComboBox(dateFilterCombo);
-        dateFilterCombo.setPreferredSize(new Dimension(120, 40));
+        dateFilterCombo.setPreferredSize(new Dimension(110, 40));
         controlsBar.add(dateFilterCombo);
 
-
-        refreshButton = new JButton();
-        refreshButton.setIcon(FontIcon.of(FontAwesomeSolid.SYNC_ALT, 14, Color.WHITE));
+        refreshButton = new JButton(" Refresh Latest");
+        refreshButton.setIcon(FontIcon.of(FontAwesomeSolid.SYNC_ALT, 13, Color.WHITE));
         ThemeManager.styleSecondaryButton(refreshButton);
-        refreshButton.setPreferredSize(new Dimension(45, 40));
+        refreshButton.setPreferredSize(new Dimension(150, 40));
+        refreshButton.setToolTipText("Refresh and synchronize latest Bollywood, Regional & International movies from TMDB");
         controlsBar.add(refreshButton);
 
         mainContent.add(controlsBar);
 
-        // 3. Hero Section (Featured Movie Card)
-        JPanel heroContainer = new JPanel(new BorderLayout());
+        // 3. Search & Filter Results Container (hidden by default)
+        searchResultsContainer = new JPanel();
+        searchResultsContainer.setLayout(new BoxLayout(searchResultsContainer, BoxLayout.Y_AXIS));
+        searchResultsContainer.setOpaque(false);
+        searchResultsGridPanel = new com.movieticket.view.components.ResponsiveGridPanel();
+        searchResultsContainer.add(createSectionHeader("SEARCH & FILTER RESULTS", FontAwesomeSolid.SEARCH));
+        searchResultsContainer.add(searchResultsGridPanel);
+        searchResultsContainer.add(Box.createVerticalStrut(25));
+        searchResultsContainer.setVisible(false);
+        mainContent.add(searchResultsContainer);
+
+        // 4. Hero Section (Featured Movie Card)
+        heroContainer = new JPanel(new BorderLayout());
         heroContainer.setOpaque(false);
         heroContainer.setBorder(new EmptyBorder(0, 40, 32, 40));
 
@@ -194,7 +233,6 @@ public class MovieListView extends JPanel {
         heroContent.add(heroPlotLabel);
         heroContent.add(heroButtons);
         
-        // Dummy Poster Label for mockup aesthetics
         heroPoster = new JLabel();
         heroPoster.setPreferredSize(new Dimension(100, 130));
         heroPoster.setOpaque(true);
@@ -204,26 +242,64 @@ public class MovieListView extends JPanel {
         heroPanel.add(heroPoster, BorderLayout.WEST);
         heroPanel.add(heroContent, BorderLayout.CENTER);
         
-        heroContainer.add(heroPanel, BorderLayout.WEST); // Aligned left
+        heroContainer.add(heroPanel, BorderLayout.WEST);
         mainContent.add(heroContainer);
 
-        // 4. NOW SHOWING
-        nowPlayingGridPanel = new com.movieticket.view.components.ResponsiveGridPanel();
-        mainContent.add(createSectionHeader("NOW SHOWING", null));
-        mainContent.add(nowPlayingGridPanel);
-        mainContent.add(Box.createVerticalStrut(20));
+        // 5. SECTION 1: NOW SHOWING
+        nowShowingContainer = new JPanel();
+        nowShowingContainer.setLayout(new BoxLayout(nowShowingContainer, BoxLayout.Y_AXIS));
+        nowShowingContainer.setOpaque(false);
+        nowShowingGridPanel = new com.movieticket.view.components.ResponsiveGridPanel();
+        nowShowingContainer.add(createSectionHeader("NOW SHOWING", FontAwesomeSolid.FILM));
+        nowShowingContainer.add(nowShowingGridPanel);
+        nowShowingContainer.add(Box.createVerticalStrut(25));
+        mainContent.add(nowShowingContainer);
         
-        // 5. RECOMMENDED FOR YOU
-        recommendedGridPanel = new com.movieticket.view.components.ResponsiveGridPanel();
-        mainContent.add(createSectionHeader("RECOMMENDED FOR YOU", null));
-        mainContent.add(recommendedGridPanel);
-        mainContent.add(Box.createVerticalStrut(30));
+        // 6. SECTION 2: LATEST RELEASES
+        latestReleasesContainer = new JPanel();
+        latestReleasesContainer.setLayout(new BoxLayout(latestReleasesContainer, BoxLayout.Y_AXIS));
+        latestReleasesContainer.setOpaque(false);
+        latestReleasesGridPanel = new com.movieticket.view.components.ResponsiveGridPanel();
+        latestReleasesContainer.add(createSectionHeader("LATEST RELEASES", FontAwesomeSolid.CALENDAR_ALT));
+        latestReleasesContainer.add(latestReleasesGridPanel);
+        latestReleasesContainer.add(Box.createVerticalStrut(25));
+        mainContent.add(latestReleasesContainer);
+
+        // 7. SECTION 3: UPCOMING MOVIES
+        upcomingContainer = new JPanel();
+        upcomingContainer.setLayout(new BoxLayout(upcomingContainer, BoxLayout.Y_AXIS));
+        upcomingContainer.setOpaque(false);
+        upcomingGridPanel = new com.movieticket.view.components.ResponsiveGridPanel();
+        upcomingContainer.add(createSectionHeader("UPCOMING MOVIES", FontAwesomeSolid.CLOCK));
+        upcomingContainer.add(upcomingGridPanel);
+        upcomingContainer.add(Box.createVerticalStrut(25));
+        mainContent.add(upcomingContainer);
+
+        // 8. SECTION 4: BOLLYWOOD & INDIAN CINEMA
+        indianCinemaContainer = new JPanel();
+        indianCinemaContainer.setLayout(new BoxLayout(indianCinemaContainer, BoxLayout.Y_AXIS));
+        indianCinemaContainer.setOpaque(false);
+        indianCinemaGridPanel = new com.movieticket.view.components.ResponsiveGridPanel();
+        indianCinemaContainer.add(createSectionHeader("BOLLYWOOD & INDIAN CINEMA", FontAwesomeSolid.STAR));
+        indianCinemaContainer.add(indianCinemaGridPanel);
+        indianCinemaContainer.add(Box.createVerticalStrut(25));
+        mainContent.add(indianCinemaContainer);
+
+        // 9. SECTION 5: POPULAR MOVIES
+        popularContainer = new JPanel();
+        popularContainer.setLayout(new BoxLayout(popularContainer, BoxLayout.Y_AXIS));
+        popularContainer.setOpaque(false);
+        popularGridPanel = new com.movieticket.view.components.ResponsiveGridPanel();
+        popularContainer.add(createSectionHeader("POPULAR MOVIES", FontAwesomeSolid.FIRE));
+        popularContainer.add(popularGridPanel);
+        popularContainer.add(Box.createVerticalStrut(35));
+        mainContent.add(popularContainer);
 
         // Legacy compatibility mappings
-        moviesGridPanel = nowPlayingGridPanel;
-        topRatedGridPanel = recommendedGridPanel;
-        upcomingGridPanel = recommendedGridPanel;
-        popularGridPanel = nowPlayingGridPanel;
+        nowPlayingGridPanel = nowShowingGridPanel;
+        recommendedGridPanel = popularGridPanel;
+        moviesGridPanel = nowShowingGridPanel;
+        topRatedGridPanel = popularGridPanel;
 
         JScrollPane mainScrollPane = new JScrollPane(mainContent);
         mainScrollPane.setOpaque(false);
@@ -242,6 +318,7 @@ public class MovieListView extends JPanel {
         JLabel title = new JLabel(titleText);
         if (icon != null) {
             title.setIcon(FontIcon.of(icon, 16, CineBookTheme.ACCENT_CYAN));
+            title.setIconTextGap(10);
         }
         title.setFont(ThemeManager.getFont(Font.BOLD, 18));
         title.setForeground(Color.WHITE);
@@ -253,34 +330,55 @@ public class MovieListView extends JPanel {
         welcomeLabel.setText("Welcome back, " + name + "!");
     }
 
+    public void showSearchResults(boolean show) {
+        searchResultsContainer.setVisible(show);
+        heroContainer.setVisible(!show && heroVisible);
+        nowShowingContainer.setVisible(!show);
+        latestReleasesContainer.setVisible(!show);
+        upcomingContainer.setVisible(!show);
+        indianCinemaContainer.setVisible(!show);
+        popularContainer.setVisible(!show);
+    }
+
     // Getters for controller bindings
     public JTextField getSearchField() { return searchField; }
     public JButton getSearchButton() { return searchButton; }
     public JButton getRefreshButton() { return refreshButton; }
     public JComboBox<String> getGenreFilterCombo() { return genreFilterCombo; }
     public JComboBox<String> getLanguageFilterCombo() { return languageFilterCombo; }
-    public JPanel getMoviesGridPanel() { return moviesGridPanel; }
-    public JPanel getTopRatedGridPanel() { return topRatedGridPanel; }
-    public JPanel getUpcomingGridPanel() { return upcomingGridPanel; }
-    public JPanel getPopularGridPanel() { return popularGridPanel; }
-    public JPanel getNowPlayingGridPanel() { return nowPlayingGridPanel; }
+    public JComboBox<String> getDateFilterCombo() { return dateFilterCombo; }
+
+    public com.movieticket.view.components.ResponsiveGridPanel getSearchResultsGridPanel() { return searchResultsGridPanel; }
+    public com.movieticket.view.components.ResponsiveGridPanel getNowShowingGridPanel() { return nowShowingGridPanel; }
+    public com.movieticket.view.components.ResponsiveGridPanel getLatestReleasesGridPanel() { return latestReleasesGridPanel; }
+    public com.movieticket.view.components.ResponsiveGridPanel getUpcomingGridPanel() { return upcomingGridPanel; }
+    public com.movieticket.view.components.ResponsiveGridPanel getIndianCinemaGridPanel() { return indianCinemaGridPanel; }
+    public com.movieticket.view.components.ResponsiveGridPanel getPopularGridPanel() { return popularGridPanel; }
+
+    public JPanel getMoviesGridPanel() { return nowShowingGridPanel; }
+    public JPanel getTopRatedGridPanel() { return popularGridPanel; }
+    public JPanel getNowPlayingGridPanel() { return nowShowingGridPanel; }
     public JPanel getHeroPanel() { return heroPanel; }
     public JLabel getHeroTitleLabel() { return heroTitleLabel; }
     public JLabel getHeroPlotLabel() { return heroPlotLabel; }
 
     public void setHeroMovie(com.movieticket.model.Movie movie, java.awt.Image poster) {
         if (movie == null) {
+            heroVisible = false;
             heroPanel.setVisible(false);
+            heroContainer.setVisible(false);
             return;
         }
+        heroVisible = true;
         heroPanel.setVisible(true);
+        heroContainer.setVisible(!searchResultsContainer.isVisible());
         heroTitleLabel.setText(movie.getTitle());
-        String rating = movie.getRating() != null ? movie.getRating().toPlainString() : "N/A";
+        String rating = (movie.getRating() != null && movie.getRating().doubleValue() > 0) ? movie.getRating().toPlainString() : "N/A";
         String meta = " " + rating + "  • " + movie.getGenre() + " • " + movie.getLanguage();
         if (movie.getDuration() > 0) meta += " • " + movie.getDuration() + " min";
         heroMetaLabel.setText(meta);
         
-        String plot = "No description available."; // We don't have description in base Movie model, but we can set something
+        String plot = "No description available.";
         heroPlotLabel.setText("<html><body style='width: 450px;'>" + plot + "</body></html>");
         
         if (poster != null) {

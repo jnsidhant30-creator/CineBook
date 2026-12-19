@@ -266,4 +266,20 @@ public class CinePointsDAO {
             e.printStackTrace();
         }
     }
+
+    public int getLifetimeEarnedPoints(int userId) {
+        String sql = "SELECT SUM(points) FROM cinepoints_transactions WHERE user_id = ? AND transaction_type = 'EARNED' AND status = 'AVAILABLE'";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, userId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getInt(1);
+                }
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return 0;
+    }
 }

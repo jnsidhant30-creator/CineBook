@@ -19,6 +19,12 @@ public class CinePointsWalletView extends JPanel {
     private JTable historyTable;
     private DefaultTableModel tableModel;
 
+    // Loyalty Tier Fields
+    private JLabel tierLabel;
+    private JProgressBar loyaltyProgress;
+    private JLabel nextTierInfoLabel;
+    private JLabel lifetimeLabel;
+
     public CinePointsWalletView() {
         setLayout(new BorderLayout(20, 20));
         setOpaque(false);
@@ -36,7 +42,11 @@ public class CinePointsWalletView extends JPanel {
         JPanel centerPanel = new JPanel(new BorderLayout(20, 20));
         centerPanel.setOpaque(false);
 
-        // Top Card: Balance
+        // Top Container for Cards (Balance & Loyalty)
+        JPanel topCardsPanel = new JPanel(new GridLayout(1, 2, 20, 0));
+        topCardsPanel.setOpaque(false);
+
+        // 1. Balance Card
         GlassCardPanel balanceCard = new GlassCardPanel(new BorderLayout(15, 15));
         balanceCard.setTopAccent(CineBookTheme.ACCENT_GOLD, 4);
         balanceCard.setBorder(new EmptyBorder(20, 30, 20, 30));
@@ -66,12 +76,55 @@ public class CinePointsWalletView extends JPanel {
 
         balanceCard.add(balanceContent, BorderLayout.CENTER);
         
-        // Add an icon or illustration if possible (using a simple label for now)
         JLabel iconLabel = new JLabel("🎁");
         iconLabel.setFont(new Font("Segoe UI Emoji", Font.PLAIN, 64));
         balanceCard.add(iconLabel, BorderLayout.EAST);
+        
+        // 2. Loyalty Card
+        GlassCardPanel loyaltyCard = new GlassCardPanel(new BorderLayout(15, 15));
+        loyaltyCard.setTopAccent(CineBookTheme.ACCENT_PURPLE, 4);
+        loyaltyCard.setBorder(new EmptyBorder(20, 30, 20, 30));
 
-        centerPanel.add(balanceCard, BorderLayout.NORTH);
+        JLabel loyaltyTitle = new JLabel("Loyalty Level");
+        loyaltyTitle.setFont(ThemeManager.getSectionHeaderFont());
+        loyaltyTitle.setForeground(CineBookTheme.TEXT_MUTED);
+
+        tierLabel = new JLabel("BRONZE");
+        tierLabel.setFont(new Font("Segoe UI", Font.BOLD, 36));
+        tierLabel.setForeground(CineBookTheme.ACCENT_PURPLE);
+
+        loyaltyProgress = new JProgressBar(0, 100);
+        loyaltyProgress.setValue(0);
+        loyaltyProgress.setStringPainted(false);
+        loyaltyProgress.setForeground(CineBookTheme.ACCENT_PURPLE);
+        loyaltyProgress.setBackground(CineBookTheme.BG_CARD);
+
+        nextTierInfoLabel = new JLabel("0 pts to SILVER");
+        nextTierInfoLabel.setFont(ThemeManager.getLabelFont());
+        nextTierInfoLabel.setForeground(CineBookTheme.TEXT_SECONDARY);
+
+        lifetimeLabel = new JLabel("Lifetime Earned: 0 pts");
+        lifetimeLabel.setFont(ThemeManager.getLabelFont());
+        lifetimeLabel.setForeground(CineBookTheme.TEXT_MUTED);
+
+        JPanel loyaltyContent = new JPanel(new GridLayout(5, 1, 0, 5));
+        loyaltyContent.setOpaque(false);
+        loyaltyContent.add(loyaltyTitle);
+        loyaltyContent.add(tierLabel);
+        loyaltyContent.add(loyaltyProgress);
+        loyaltyContent.add(nextTierInfoLabel);
+        loyaltyContent.add(lifetimeLabel);
+
+        loyaltyCard.add(loyaltyContent, BorderLayout.CENTER);
+
+        JLabel loyaltyIcon = new JLabel("🏆");
+        loyaltyIcon.setFont(new Font("Segoe UI Emoji", Font.PLAIN, 64));
+        loyaltyCard.add(loyaltyIcon, BorderLayout.EAST);
+
+        topCardsPanel.add(balanceCard);
+        topCardsPanel.add(loyaltyCard);
+
+        centerPanel.add(topCardsPanel, BorderLayout.NORTH);
 
         // Bottom Card: History
         GlassCardPanel historyCard = new GlassCardPanel(new BorderLayout(10, 10));
@@ -99,6 +152,23 @@ public class CinePointsWalletView extends JPanel {
 
         centerPanel.add(historyCard, BorderLayout.CENTER);
         add(centerPanel, BorderLayout.CENTER);
+    }
+
+    public void updateBalance(int balance, int pending) {
+        balanceLabel.setText(String.valueOf(balance));
+        pendingLabel.setText("Pending: " + pending);
+    }
+
+    public void updateLoyaltyLevel(String tier, int progress, String nextTierInfo, String lifetimeEarned) {
+        tierLabel.setText(tier);
+        loyaltyProgress.setValue(progress);
+        nextTierInfoLabel.setText(nextTierInfo);
+        lifetimeLabel.setText(lifetimeEarned);
+
+        if ("BRONZE".equals(tier)) tierLabel.setForeground(new Color(205, 127, 50));
+        else if ("SILVER".equals(tier)) tierLabel.setForeground(new Color(192, 192, 192));
+        else if ("GOLD".equals(tier)) tierLabel.setForeground(new Color(255, 215, 0));
+        else if ("PLATINUM".equals(tier)) tierLabel.setForeground(new Color(229, 228, 226));
     }
 
     public void updateWallet(int balance, List<CinePointsTransaction> history) {

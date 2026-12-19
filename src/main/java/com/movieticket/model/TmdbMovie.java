@@ -27,6 +27,7 @@ public class TmdbMovie {
     private String backdropPath;
     private String trailerKey;
     private String trailerUrl;
+    private String imdbId;
     
     private List<String> genres = new ArrayList<>();
     private List<TmdbCastMember> cast = new ArrayList<>();
@@ -38,6 +39,9 @@ public class TmdbMovie {
 
     public int getTmdbId() { return tmdbId; }
     public void setTmdbId(int tmdbId) { this.tmdbId = tmdbId; }
+
+    public String getImdbId() { return imdbId; }
+    public void setImdbId(String imdbId) { this.imdbId = imdbId; }
 
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }

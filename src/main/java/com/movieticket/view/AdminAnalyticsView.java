@@ -40,8 +40,8 @@ public class AdminAnalyticsView extends JPanel {
     private DefaultTableModel topMoviesModel;
     private JTable theatreRevenueTable;
     private DefaultTableModel theatreRevenueModel;
-    private JTable seatTypeTable;
-    private DefaultTableModel seatTypeModel;
+    private JTable revenueSummaryTable;
+    private DefaultTableModel revenueSummaryModel;
     private JTable topRatedTable;
     private DefaultTableModel topRatedModel;
     private JTable topGenresTable;
@@ -195,22 +195,22 @@ public class AdminAnalyticsView extends JPanel {
         gbc.gridx = 0; gbc.weightx = 0.65; gbc.insets = new Insets(0, 0, 0, 8);
         row.add(chartCard, gbc);
 
-        // Seat type breakdown
+        // Revenue Summary
         GlassCardPanel seatCard = new GlassCardPanel(new BorderLayout(0, 8));
         seatCard.setTopAccent(CineBookTheme.ACCENT_GOLD, 3);
         seatCard.setBorder(new EmptyBorder(12, 12, 12, 12));
-        JLabel seatTitle = new JLabel("Tickets by Seat Category");
+        JLabel seatTitle = new JLabel("Revenue Summary");
         seatTitle.setFont(ThemeManager.getCardTitleFont());
         seatTitle.setForeground(CineBookTheme.TEXT_PRIMARY);
         seatCard.add(seatTitle, BorderLayout.NORTH);
 
-        String[] seatCols = {"Seat Type", "Tickets Sold"};
-        seatTypeModel = new DefaultTableModel(seatCols, 0) {
+        String[] seatCols = {"Category", "Amount (₹)"};
+        revenueSummaryModel = new DefaultTableModel(seatCols, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
         };
-        seatTypeTable = new JTable(seatTypeModel);
-        ThemeManager.styleTable(seatTypeTable);
-        JScrollPane sp = new JScrollPane(seatTypeTable);
+        revenueSummaryTable = new JTable(revenueSummaryModel);
+        ThemeManager.styleTable(revenueSummaryTable);
+        JScrollPane sp = new JScrollPane(revenueSummaryTable);
         sp.setBorder(BorderFactory.createEmptyBorder());
         sp.getViewport().setBackground(CineBookTheme.BG_CARD);
         seatCard.add(sp, BorderLayout.CENTER);
@@ -231,16 +231,16 @@ public class AdminAnalyticsView extends JPanel {
         gbc.fill = GridBagConstraints.BOTH;
         gbc.weighty = 1.0;
 
-        // Top Movies table
+        // Movie Demand table
         GlassCardPanel moviesCard = new GlassCardPanel(new BorderLayout(0, 8));
         moviesCard.setTopAccent(CineBookTheme.ACCENT_BLUE, 3);
         moviesCard.setBorder(new EmptyBorder(12, 12, 12, 12));
-        JLabel moviesTitle = new JLabel("🎬  Top Movies by Tickets Sold");
+        JLabel moviesTitle = new JLabel("🎬  Movie Demand Analytics");
         moviesTitle.setFont(ThemeManager.getCardTitleFont());
         moviesTitle.setForeground(CineBookTheme.TEXT_PRIMARY);
         moviesCard.add(moviesTitle, BorderLayout.NORTH);
 
-        String[] movieCols = {"#", "Movie Title", "Tickets Sold"};
+        String[] movieCols = {"Movie Title", "Bookings", "Tickets", "Occupancy", "Cancellations", "Revenue"};
         topMoviesModel = new DefaultTableModel(movieCols, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
         };
@@ -370,13 +370,6 @@ public class AdminAnalyticsView extends JPanel {
         barChartPanel.setData(dailyCounts);
     }
 
-    public void updateTopMovies(Map<String, Integer> topMovies) {
-        topMoviesModel.setRowCount(0);
-        int rank = 1;
-        for (Map.Entry<String, Integer> e : topMovies.entrySet()) {
-            topMoviesModel.addRow(new Object[]{rank++, e.getKey(), e.getValue()});
-        }
-    }
 
     public void updateTopRatedMovies(Map<String, Double> topRated) {
         topRatedModel.setRowCount(0);
@@ -398,20 +391,33 @@ public class AdminAnalyticsView extends JPanel {
         }
     }
 
-    public void updateTheatreRevenue(Map<String, BigDecimal> revenueMap, Map<String, Double> occupancyMap) {
-        theatreRevenueModel.setRowCount(0);
-        int rank = 1;
-        for (Map.Entry<String, BigDecimal> e : revenueMap.entrySet()) {
-            String name = e.getKey();
-            Double occ = occupancyMap.getOrDefault(name, 0.0);
-            theatreRevenueModel.addRow(new Object[]{rank++, name, "₹ " + String.format("%,.0f", e.getValue()), occ + "%"});
+    public void updateMovieDemand(Map<String, com.movieticket.dao.AdminAnalyticsDAO.MovieDemand> data) {
+        topMoviesModel.setRowCount(0);
+        for (Map.Entry<String, com.movieticket.dao.AdminAnalyticsDAO.MovieDemand> e : data.entrySet()) {
+            com.movieticket.dao.AdminAnalyticsDAO.MovieDemand md = e.getValue();
+            topMoviesModel.addRow(new Object[]{
+                md.movieTitle, md.bookings, md.tickets, 
+                String.format("%.1f%%", md.occupancy), md.cancellations, "₹" + md.revenue
+            });
         }
     }
+    public void updateTopMovies(Map<String, Integer> data) {}
 
-    public void updateSeatTypeBreakdown(Map<String, Integer> seatTypeMap) {
-        seatTypeModel.setRowCount(0);
-        for (Map.Entry<String, Integer> e : seatTypeMap.entrySet()) {
-            seatTypeModel.addRow(new Object[]{e.getKey(), e.getValue()});
+    public void updateTheatreDemand(Map<String, com.movieticket.dao.AdminAnalyticsDAO.TheatreDemand> data) {
+        theatreRevenueModel.setRowCount(0);
+        for (Map.Entry<String, com.movieticket.dao.AdminAnalyticsDAO.TheatreDemand> e : data.entrySet()) {
+            com.movieticket.dao.AdminAnalyticsDAO.TheatreDemand td = e.getValue();
+            theatreRevenueModel.addRow(new Object[]{
+                td.theatreName, td.shows, td.bookings, td.occupiedSeats, td.availableSeats
+            });
+        }
+    }
+    public void updateTheatreRevenue(Map<String, BigDecimal> data, Map<String, Double> occupancy) {}
+
+    public void updateRevenueSummary(Map<String, BigDecimal> data) {
+        revenueSummaryModel.setRowCount(0);
+        for (Map.Entry<String, BigDecimal> e : data.entrySet()) {
+            revenueSummaryModel.addRow(new Object[]{e.getKey(), "₹ " + String.format("%,.0f", e.getValue())});
         }
     }
 

@@ -53,6 +53,8 @@ public class UserDashboardController {
     private final com.movieticket.util.RecommendationService recommendationService;
     private final com.movieticket.util.CinePointsService cinePointsService;
     private final TmdbController tmdbController;
+    private final com.movieticket.service.KieMovieAssistantService assistantService;
+    private final com.movieticket.service.AiConciergeService aiConciergeService;
 
     private List<Movie> cachedMovies = new ArrayList<>();
     private final Map<Integer, Theatre> theatreMap = new HashMap<>();
@@ -74,6 +76,8 @@ public class UserDashboardController {
         this.recommendationService = new com.movieticket.util.RecommendationService();
         this.cinePointsService = new com.movieticket.util.CinePointsService();
         this.tmdbController = new TmdbController();
+        this.assistantService = new com.movieticket.service.KieMovieAssistantService();
+        this.aiConciergeService = new com.movieticket.service.AiConciergeService();
 
         checkUserAccess();
         
@@ -185,14 +189,59 @@ public class UserDashboardController {
             if (current != null) {
                 int balance = cinePointsService.getBalance(current.getUserId());
                 java.util.List<com.movieticket.model.CinePointsTransaction> history = cinePointsService.getTransactionHistory(current.getUserId());
+                
+                // Fetch Loyalty Data
+                com.movieticket.util.CinePointsLoyaltyService loyaltyService = new com.movieticket.util.CinePointsLoyaltyService();
+                com.movieticket.util.CinePointsLoyaltyService.LoyaltyTierDetails tierDetails = loyaltyService.getLoyaltyDetails(current.getUserId());
+                
+                view.getCinePointsWalletView().updateLoyaltyLevel(
+                        tierDetails.currentTier,
+                        tierDetails.progressPercentage,
+                        tierDetails.pointsNeededForNextTier + " pts to " + tierDetails.nextTier,
+                        "Lifetime Earned: " + tierDetails.lifetimeEarnedPoints + " pts"
+                );
+                
                 view.getCinePointsWalletView().updateWallet(balance, history);
             }
             updateNotificationBadge();
             view.showCard("CinePoints");
         });
+        view.setAssistantAction(e -> {
+            updateNotificationBadge();
+            view.showCard("AI Assistant");
+        });
         view.setLogoutAction(e -> handleLogout());
         view.setProfileAction(e -> handleProfileClick());
         view.setNotificationsAction(e -> handleNotificationBellClick());
+
+        com.movieticket.view.MovieAssistantView assistantView = view.getMovieAssistantView();
+        assistantView.getClearButton().addActionListener(e -> {
+            assistantView.clearChat();
+            aiConciergeService.clearHistory();
+            if (assistantView.getMoviesGridPanel() != null) {
+                assistantView.getMoviesGridPanel().removeAll();
+                assistantView.getMoviesGridPanel().revalidate();
+                assistantView.getMoviesGridPanel().repaint();
+            }
+        });
+        assistantView.getInputField().addActionListener(e -> handleAssistantQuery());
+        assistantView.getAskButton().addActionListener(e -> handleAssistantQuery());
+        assistantView.getChatPane().addHyperlinkListener(e -> {
+            if (e.getEventType() == javax.swing.event.HyperlinkEvent.EventType.ACTIVATED) {
+                String desc = e.getDescription();
+                if (desc != null && desc.startsWith("movie:")) {
+                    try {
+                        int movieId = Integer.parseInt(desc.substring(6));
+                        Optional<Movie> mOpt = movieDAO.getMovieById(movieId);
+                        if (mOpt.isPresent()) {
+                            handleMovieCardClick(mOpt.get());
+                        }
+                    } catch (Exception ex) {
+                        System.err.println("Failed to navigate to AI recommended movie: " + desc);
+                    }
+                }
+            }
+        });
 
         MovieListView movieListView = view.getMovieListView();
         MovieDetailsView detailsView = view.getMovieDetailsView();
@@ -210,11 +259,14 @@ public class UserDashboardController {
 
         // Search & Refresh
         view.getHeaderSearchField().addActionListener(e -> handleMovieSearch());
+        movieListView.getSearchField().addActionListener(e -> handleMovieSearch());
+        movieListView.getSearchButton().addActionListener(e -> handleMovieSearch());
+        view.setAiSearchAction(e -> handleAiSearch());
         movieListView.getRefreshButton().addActionListener(e -> handleRefresh());
 
         // Genre & Language Filters
-        movieListView.getGenreFilterCombo().addActionListener(e -> applyGenreFilter());
-        movieListView.getLanguageFilterCombo().addActionListener(e -> applyGenreFilter());
+        movieListView.getGenreFilterCombo().addActionListener(e -> handleMovieSearch());
+        movieListView.getLanguageFilterCombo().addActionListener(e -> handleMovieSearch());
 
         // City, Theatre & Date Filters (Now on ShowSelectionView)
         ShowSelectionView showView = view.getShowSelectionView();
@@ -247,6 +299,61 @@ public class UserDashboardController {
         });
         detailsView.getBtnWatchlist().addActionListener(e -> handleWatchlistToggle());
         detailsView.getBtnFavorite().addActionListener(e -> handleFavoriteToggle());
+    }
+
+    private void handleAssistantQuery() {
+        com.movieticket.view.MovieAssistantView assistantView = view.getMovieAssistantView();
+        String query = assistantView.getInputValue();
+        if (query.isEmpty()) {
+            return;
+        }
+
+        assistantView.clearInput();
+        assistantView.appendMessage("You", query);
+        assistantView.setLoading(true);
+
+        new SwingWorker<List<Movie>, Void>() {
+            @Override
+            protected List<Movie> doInBackground() {
+                return aiConciergeService.getRecommendations(query);
+            }
+
+            @Override
+            protected void done() {
+                assistantView.setLoading(false);
+                try {
+                    List<Movie> results = get();
+                    if (results == null) {
+                        assistantView.appendMessage("System", "An error occurred while communicating with the AI service.");
+                    } else if (results.isEmpty()) {
+                        assistantView.appendMessage("AI", "I couldn't find any movies matching that criteria. Could you try asking in a different way?");
+                        assistantView.getMoviesGridPanel().removeAll();
+                        assistantView.getMoviesGridPanel().revalidate();
+                        assistantView.getMoviesGridPanel().repaint();
+                    } else {
+                        assistantView.appendMessage("AI", "Here is what I found for you!");
+                        
+                        JPanel gridPanel = assistantView.getMoviesGridPanel();
+                        gridPanel.removeAll();
+                        for (Movie m : results) {
+                            com.movieticket.view.components.MovieCardPanel card = new com.movieticket.view.components.MovieCardPanel(m);
+                            card.setOnClickAction(() -> handleMovieCardClick(m));
+                            card.setOnBookAction(() -> {
+                                selectedMovie = m;
+                                view.getShowSelectionView().getMovieTitleLabel().setText(m.getTitle());
+                                loadShowsForMovie(m.getMovieId());
+                                view.showCard("Select Show");
+                            });
+                            gridPanel.add(card);
+                        }
+                        gridPanel.revalidate();
+                        gridPanel.repaint();
+                    }
+                } catch (Exception ex) {
+                    assistantView.appendMessage("System", "An error occurred while communicating with the AI service.");
+                }
+            }
+        }.execute();
     }
 
     private void handleWatchTrailer() {
@@ -310,6 +417,35 @@ public class UserDashboardController {
         }
     }
 
+    private static volatile boolean startupSyncDone = false;
+
+    private void triggerStartupSyncIfNeeded() {
+        if (startupSyncDone) return;
+        startupSyncDone = true;
+
+        new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() {
+                try {
+                    Thread.sleep(1500);
+                    com.movieticket.util.DatabaseSeeder.syncLiveMoviesFromTmdb(null, null);
+                } catch (Exception ignored) {}
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                SwingUtilities.invokeLater(() -> {
+                    String kw = view.getMovieListView().getSearchField() != null ? view.getMovieListView().getSearchField().getText().trim() : "";
+                    String hkw = view.getHeaderSearchField() != null ? view.getHeaderSearchField().getText().trim() : "";
+                    if (kw.isEmpty() && hkw.isEmpty()) {
+                        loadMovies();
+                    }
+                });
+            }
+        }.execute();
+    }
+
     public void loadMovies() {
         User current = UserSession.getInstance().getCurrentUser();
         int userId = current != null ? current.getUserId() : 0;
@@ -317,76 +453,110 @@ public class UserDashboardController {
             view.getUserActivityCard().loadUserData(userId);
         }
 
-        // Show immediate lightweight UI
-        JPanel gridPanel = view.getMovieListView().getMoviesGridPanel();
-        gridPanel.removeAll();
-        gridPanel.add(new JLabel(" Loading active movies..."));
-        gridPanel.revalidate();
-        gridPanel.repaint();
+        MovieListView movieListView = view.getMovieListView();
+        movieListView.showSearchResults(false);
+        movieListView.getRefreshButton().setEnabled(false);
 
-        view.getMovieListView().getRefreshButton().setEnabled(false);
-        SwingWorker<java.util.List<Movie>, Void> worker = new SwingWorker<>() {
+        SwingWorker<Map<String, Object>, Void> worker = new SwingWorker<>() {
             @Override
-            protected java.util.List<Movie> doInBackground() throws Exception {
-                return movieDAO.getActiveMovies(20);
+            protected Map<String, Object> doInBackground() throws Exception {
+                Map<String, Object> data = new HashMap<>();
+                Set<Integer> showsSet = movieDAO.getMovieIdsWithShows();
+                data.put("showsSet", showsSet);
+                
+                List<Movie> nowShowing = movieDAO.getNowShowingMovies(18);
+                List<Movie> latest = movieDAO.getLatestMovies(18);
+                List<Movie> upcoming = movieDAO.getUpcomingMovies(18);
+                List<Movie> indian = movieDAO.getBollywoodAndIndianMovies(18);
+                List<Movie> popular = movieDAO.getPopularMovies(18);
+
+                data.put("nowShowing", nowShowing);
+                data.put("latest", latest);
+                data.put("upcoming", upcoming);
+                data.put("indian", indian);
+                data.put("popular", popular);
+                return data;
             }
 
             @Override
+            @SuppressWarnings("unchecked")
             protected void done() {
-                view.getMovieListView().getRefreshButton().setEnabled(true);
+                movieListView.getRefreshButton().setEnabled(true);
                 try {
-                    cachedMovies = get();
-                    populateMovieTable(cachedMovies);
-                    // Populate recommendations asynchronously
-                    populateRecommendedTable(cachedMovies);
+                    Map<String, Object> data = get();
+                    Set<Integer> showsSet = (Set<Integer>) data.get("showsSet");
+                    List<Movie> nowShowing = (List<Movie>) data.get("nowShowing");
+                    List<Movie> latest = (List<Movie>) data.get("latest");
+                    List<Movie> upcoming = (List<Movie>) data.get("upcoming");
+                    List<Movie> indian = (List<Movie>) data.get("indian");
+                    List<Movie> popular = (List<Movie>) data.get("popular");
+
+                    cachedMovies = new ArrayList<>(nowShowing);
+                    for (Movie m : latest) { if (!cachedMovies.contains(m)) cachedMovies.add(m); }
+                    for (Movie m : indian) { if (!cachedMovies.contains(m)) cachedMovies.add(m); }
+                    for (Movie m : popular) { if (!cachedMovies.contains(m)) cachedMovies.add(m); }
+                    for (Movie m : upcoming) { if (!cachedMovies.contains(m)) cachedMovies.add(m); }
+
+                    // Populate 5 sections
+                    populateSectionGrid(movieListView.getNowShowingGridPanel(), nowShowing, showsSet);
+                    populateSectionGrid(movieListView.getLatestReleasesGridPanel(), latest, showsSet);
+                    populateSectionGrid(movieListView.getUpcomingGridPanel(), upcoming, showsSet);
+                    populateSectionGrid(movieListView.getIndianCinemaGridPanel(), indian, showsSet);
+                    populateSectionGrid(movieListView.getPopularGridPanel(), popular, showsSet);
+
+                    // Hero movie
+                    Movie hero = !nowShowing.isEmpty() ? nowShowing.get(0) : (!latest.isEmpty() ? latest.get(0) : null);
+                    if (hero != null) {
+                        selectedMovie = hero;
+                        new SwingWorker<Image, Void>() {
+                            @Override
+                            protected Image doInBackground() {
+                                return com.movieticket.util.ImageLoader.loadMoviePoster(hero, "w780", 100, 130);
+                            }
+                            @Override
+                            protected void done() {
+                                try {
+                                    movieListView.setHeroMovie(hero, get());
+                                } catch (Exception e) {
+                                    movieListView.setHeroMovie(hero, null);
+                                }
+                            }
+                        }.execute();
+                    } else {
+                        movieListView.setHeroMovie(null, null);
+                    }
                 } catch (Exception ex) {
-                    System.err.println("[UserDashboardController] Error loading movies asynchronously: " + ex.getMessage());
+                    System.err.println("[UserDashboardController] Error loading movie sections: " + ex.getMessage());
                 }
             }
         };
         worker.execute();
+
+        triggerStartupSyncIfNeeded();
     }
 
-    private void loadTmdbSections() {
-        // Disabled completely. 
-        // We now load everything progressively from the local database on dashboard open
-        // and only hit TMDB for details when a specific movie is clicked.
-    }
-    
-    private void populateRecommendedTable(java.util.List<Movie> movies) {
-        new SwingWorker<java.util.List<Movie>, Void>() {
-            @Override
-            protected java.util.List<Movie> doInBackground() {
-                if (movies == null) return new java.util.ArrayList<>();
-                java.util.List<Movie> shuffled = new java.util.ArrayList<>(movies);
-                java.util.Collections.shuffle(shuffled);
-                return shuffled;
+    private void populateSectionGrid(JPanel gridPanel, List<Movie> movies, Set<Integer> movieIdsWithShows) {
+        gridPanel.removeAll();
+        if (movies != null) {
+            for (Movie m : movies) {
+                boolean hasShows = movieIdsWithShows != null && movieIdsWithShows.contains(m.getMovieId());
+                com.movieticket.view.components.MovieCardPanel card = new com.movieticket.view.components.MovieCardPanel(m, hasShows);
+                card.setOnClickAction(() -> handleMovieCardClick(m));
+                if (hasShows && !"UPCOMING".equalsIgnoreCase(m.getStatusCalculated())) {
+                    card.setOnBookAction(() -> {
+                        selectedMovie = m;
+                        view.getShowSelectionView().getMovieTitleLabel().setText(m.getTitle());
+                        loadShowsForMovie(m.getMovieId());
+                        view.showCard("Select Show");
+                    });
+                } else {
+                    card.setOnBookAction(() -> handleMovieCardClick(m));
+                }
+                gridPanel.add(card);
             }
-            @Override
-            protected void done() {
-                try {
-                    java.util.List<Movie> shuffled = get();
-                    JPanel gridPanel = view.getMovieListView().getTopRatedGridPanel();
-                    gridPanel.removeAll();
-                    int count = 0;
-                    for (Movie m : shuffled) {
-                        if (count >= 10) break;
-                        com.movieticket.view.components.MovieCardPanel card = new com.movieticket.view.components.MovieCardPanel(m);
-                        card.setOnClickAction(() -> handleMovieCardClick(m));
-                        card.setOnBookAction(() -> {
-                            selectedMovie = m;
-                            view.getShowSelectionView().getMovieTitleLabel().setText(m.getTitle());
-                            loadShowsForMovie(m.getMovieId());
-                            view.showCard("Select Show");
-                        });
-                        gridPanel.add(card);
-                        count++;
-                    }
-                    gridPanel.revalidate();
-                    gridPanel.repaint();
-                } catch (Exception ignored) {}
-            }
-        }.execute();
+        }
+        gridPanel.revalidate();
+        gridPanel.repaint();
     }
     
     private void handleTmdbCardClick(com.movieticket.model.TmdbMovie tmdb) {
@@ -540,70 +710,135 @@ public class UserDashboardController {
         worker.execute();
     }
 
-        private void populateMovieTable(List<Movie> movies) {
-        JPanel gridPanel = view.getMovieListView().getMoviesGridPanel();
-        gridPanel.removeAll();
-
-        if (movies != null && !movies.isEmpty()) {
-            // Set Hero Movie
-            Movie hero = movies.get(0);
-            selectedMovie = hero;
-            
-            // Try to load hero poster
-            new SwingWorker<Image, Void>() {
-                @Override
-                protected Image doInBackground() {
-                    return com.movieticket.util.ImageLoader.loadMoviePoster(hero, "w780", 100, 130);
-                }
-                @Override
-                protected void done() {
-                    try {
-                        view.getMovieListView().setHeroMovie(hero, get());
-                    } catch (Exception e) {
-                        view.getMovieListView().setHeroMovie(hero, null);
-                    }
-                }
-            }.execute();
-            
-            for (Movie m : movies) {
-                com.movieticket.view.components.MovieCardPanel card = new com.movieticket.view.components.MovieCardPanel(m);
-                card.setOnClickAction(() -> handleMovieCardClick(m));
-                card.setOnBookAction(() -> {
-                    selectedMovie = m;
-                    view.getShowSelectionView().getMovieTitleLabel().setText(m.getTitle());
-                    loadShowsForMovie(m.getMovieId());
-                    view.showCard("Select Show");
-                });
-                gridPanel.add(card);
-            }
-        }
-        
-        gridPanel.revalidate();
-        gridPanel.repaint();
+    private void populateMovieTable(List<Movie> movies) {
+        view.getMovieListView().showSearchResults(true);
+        JPanel gridPanel = view.getMovieListView().getSearchResultsGridPanel();
+        Set<Integer> showsSet = movieDAO.getMovieIdsWithShows();
+        populateSectionGrid(gridPanel, movies, showsSet);
     }
 
     private void handleMovieSearch() {
         String keyword = view.getHeaderSearchField().getText().trim();
+        if (keyword.isEmpty() && view.getMovieListView().getSearchField() != null) {
+            keyword = view.getMovieListView().getSearchField().getText().trim();
+        }
         String selectedGenre = (String) view.getMovieListView().getGenreFilterCombo().getSelectedItem();
         String selectedLanguage = (String) view.getMovieListView().getLanguageFilterCombo().getSelectedItem();
 
-        try {
-            List<Movie> results = movieDAO.filterMovies(keyword, selectedGenre, selectedLanguage);
+        boolean noKeyword = keyword.isEmpty();
+        boolean noGenre = selectedGenre == null || selectedGenre.startsWith("All") || selectedGenre.equals("Genre");
+        boolean noLang = selectedLanguage == null || selectedLanguage.startsWith("All") || selectedLanguage.equals("Language");
 
-            if (results.isEmpty()) {
-                JOptionPane.showMessageDialog(view,
-                        "No movies found matching search/filter criteria.",
-                        "Search Results", JOptionPane.INFORMATION_MESSAGE);
+        if (noKeyword && noGenre && noLang) {
+            view.getMovieListView().showSearchResults(false);
+            return;
+        }
+
+        view.getMovieListView().showSearchResults(true);
+        JPanel resultsGrid = view.getMovieListView().getSearchResultsGridPanel();
+        resultsGrid.removeAll();
+        resultsGrid.add(new JLabel(" Searching movies..."));
+        resultsGrid.revalidate();
+        resultsGrid.repaint();
+
+        final String searchKey = keyword;
+        new SwingWorker<List<Movie>, Void>() {
+            @Override
+            protected List<Movie> doInBackground() {
+                return movieDAO.filterMovies(searchKey, selectedGenre, selectedLanguage);
             }
 
-            populateMovieTable(results);
-        } catch (Exception ex) {
-            System.err.println("[UserDashboardController] Error searching movies: " + ex.getMessage());
-        }
+            @Override
+            protected void done() {
+                try {
+                    List<Movie> results = get();
+                    Set<Integer> showsSet = movieDAO.getMovieIdsWithShows();
+                    resultsGrid.removeAll();
+                    if (results == null || results.isEmpty()) {
+                        JLabel emptyLbl = new JLabel(" No movies found matching search / filter criteria.");
+                        emptyLbl.setForeground(com.movieticket.util.CineBookTheme.TEXT_MUTED);
+                        emptyLbl.setFont(com.movieticket.util.ThemeManager.getFont(java.awt.Font.ITALIC, 14));
+                        resultsGrid.add(emptyLbl);
+                    } else {
+                        populateSectionGrid(resultsGrid, results, showsSet);
+                    }
+                    resultsGrid.revalidate();
+                    resultsGrid.repaint();
+                } catch (Exception ex) {
+                    System.err.println("[UserDashboardController] Error searching movies: " + ex.getMessage());
+                }
+            }
+        }.execute();
     }
 
     private void applyGenreFilter() {
         handleMovieSearch();
+    }
+
+    private void handleAiSearch() {
+        String query = view.getHeaderSearchField().getText().trim();
+        if (query.isEmpty()) return;
+
+        // Try exact match first
+        List<Movie> exactMatches = movieDAO.searchMovies(query);
+        if (!exactMatches.isEmpty()) {
+            populateMovieTable(exactMatches);
+            return;
+        }
+
+        JPanel gridPanel = view.getMovieListView().getMoviesGridPanel();
+        gridPanel.removeAll();
+        gridPanel.add(new JLabel(" ✨ AI is analyzing your search..."));
+        gridPanel.revalidate();
+        gridPanel.repaint();
+
+        new SwingWorker<List<Movie>, Void>() {
+            @Override
+            protected List<Movie> doInBackground() {
+                // Get AI extracted criteria
+                com.movieticket.model.MovieSearchCriteria criteria = assistantService.parseSearchCriteria(query, null);
+                
+                if (criteria == null) {
+                    return null; // Fallback or error
+                }
+                
+                // If similarity keyword exists, find the movie and use its genre
+                if (criteria.getSimilarityKeyword() != null && !criteria.getSimilarityKeyword().isEmpty()) {
+                    List<Movie> simMatches = movieDAO.searchMovies(criteria.getSimilarityKeyword());
+                    if (!simMatches.isEmpty()) {
+                        String genre = simMatches.get(0).getGenre();
+                        if (genre != null) {
+                            criteria.setGenre(genre);
+                        }
+                    }
+                }
+                
+                return movieDAO.smartSearch(criteria);
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    List<Movie> results = get();
+                    if (results == null) {
+                        JOptionPane.showMessageDialog(view, "Failed to perform AI Search. Please check AI Service configuration.", "AI Search Error", JOptionPane.ERROR_MESSAGE);
+                        handleRefresh();
+                    } else if (results.isEmpty()) {
+                        JOptionPane.showMessageDialog(view, "No movies found matching your AI search criteria.", "AI Search", JOptionPane.INFORMATION_MESSAGE);
+                        gridPanel.removeAll();
+                        gridPanel.revalidate();
+                        gridPanel.repaint();
+                    } else {
+                        populateMovieTable(results);
+                        view.getMovieListView().getGenreFilterCombo().setSelectedIndex(0);
+                        view.getMovieListView().getLanguageFilterCombo().setSelectedIndex(0);
+                    }
+                } catch (Exception e) {
+                    System.err.println("[UserDashboardController] Error in AI Search: " + e.getMessage());
+                    handleRefresh();
+                }
+            }
+        }.execute();
     }
 
     private void handleMovieCardClick(Movie movie) {
@@ -617,33 +852,29 @@ public class UserDashboardController {
         // 1. Show Movie Details View immediately
         view.showCard("Movie Details");
         
-        // 2. Setup base data while loading
+        // 2. Setup base data from local MySQL DB
         MovieDetailsView detailsView = view.getMovieDetailsView();
         
-        String yearRuntimeGenre = (movie.getDuration() > 0 ? movie.getDuration() + " min \u2022 " : "") + movie.getGenre();
+        String yearRuntimeGenre = (movie.getDuration() > 0 ? movie.getDuration() + " min \u2022 " : "") + (movie.getGenre() != null ? movie.getGenre() : "");
         String ratingStr = "\u2605 " + (movie.getRating() != null ? movie.getRating().toPlainString() : "0.0") + " / 10";
         
-        detailsView.updateMovieDetails(
-            movie.getTitle(),
-            ratingStr,
-            yearRuntimeGenre,
-            movie.getLanguage(),
-            "Loading details...",
-            "N/A",
-            "N/A",
-            "N/A",
-            null
-        );
+        detailsView.setBaseDetails(movie.getTitle(), ratingStr, yearRuntimeGenre, movie.getLanguage());
+        detailsView.setPlot("Loading description...");
+        detailsView.setCastAndCrew("Loading...", "Loading...", "Loading...");
+        detailsView.setPoster(null);
 
         // 3. Initial Button States
         detailsView.getBtnBookTickets().setEnabled(false);
         detailsView.getBtnWatchlist().setEnabled(false);
         detailsView.getBtnFavorite().setEnabled(false);
-        
-        if ("UPCOMING".equals(movie.getStatusCalculated())) {
-            detailsView.getBtnBookTickets().setText("NOT YET AVAILABLE");
+        detailsView.getBtnWatchTrailer().setEnabled(false);
+        boolean isUpcoming = "UPCOMING".equalsIgnoreCase(movie.getStatusCalculated()) || movie.isUpcoming();
+        if (isUpcoming) {
+            detailsView.getBtnBookTickets().setText("COMING SOON (TICKETS NOT OPEN)");
+            detailsView.getBtnBookTickets().setEnabled(false);
         } else {
-            detailsView.getBtnBookTickets().setText("BOOK TICKETS");
+            detailsView.getBtnBookTickets().setText("CHECKING SHOWTIMES...");
+            detailsView.getBtnBookTickets().setEnabled(false);
         }
 
         // 4. Asynchronously record view and fetch watchlist/favorite statuses
@@ -670,207 +901,174 @@ public class UserDashboardController {
             }.execute();
         }
 
-        // 5. Asynchronously resolve trailer availability and fetch TMDB metadata as PRIMARY
         String releaseYearStr = movie.getReleaseDate() != null ? String.valueOf(movie.getReleaseDate().toLocalDate().getYear()) : null;
-        
-        new SwingWorker<Integer, Void>() {
-            @Override
-            protected Integer doInBackground() {
-                if (movie.getTmdbId() != null && movie.getTmdbId() > 0) {
-                    return movie.getTmdbId();
-                }
-                // Just-in-time TMDB mapping
-                String query = movie.getTitle() + (releaseYearStr != null ? " " + releaseYearStr : "");
-                java.util.List<com.movieticket.model.TmdbMovie> results = new com.movieticket.util.TmdbMovieService().searchMovies(query);
-                if (results != null && !results.isEmpty()) {
-                    int foundId = results.get(0).getTmdbId();
-                    movie.setTmdbId(foundId);
-                    movieDAO.updateTmdbMetadata(movie.getMovieId(), results.get(0));
-                    return foundId;
-                }
-                return 0;
-            }
 
-            @Override
-            protected void done() {
-                if (selectedMovie == null || selectedMovie.getMovieId() != capturedMovieId) return;
-                try {
-                    Integer finalTmdbId = get();
-                    if (finalTmdbId != null && finalTmdbId > 0) {
-                        tmdbController.loadMovieDetails(finalTmdbId, fullTmdb -> {
-                            SwingUtilities.invokeLater(() -> {
-                                if (selectedMovie == null || selectedMovie.getMovieId() != capturedMovieId) return;
-                                String plot = fullTmdb.getOverview() != null && !fullTmdb.getOverview().isBlank() ? fullTmdb.getOverview() : "No description available.";
-                                String cast = fullTmdb.getCast() != null && !fullTmdb.getCast().isEmpty() ? fullTmdb.getCast().stream().map(c -> c.getName()).collect(java.util.stream.Collectors.joining(", ")) : "N/A";
-                                String dir = fullTmdb.getCrew() != null ? fullTmdb.getCrew().stream().filter(c -> "Director".equals(c.getJob())).map(c -> c.getName()).findFirst().orElse("N/A") : "N/A";
-                                
-                                // Fetch TMDB poster asynchronously
-                                SwingWorker<Image, Void> posterWorker = new SwingWorker<>() {
-                                    @Override
-                                    protected Image doInBackground() {
-                                        return com.movieticket.util.ImageLoader.loadMoviePoster(movie, "w342", 300, 450);
-                                    }
-                                    @Override
-                                    protected void done() {
-                                        if (selectedMovie == null || selectedMovie.getMovieId() != capturedMovieId) return;
-                                        try {
-                                            Image scaledPoster = get();
-                                            detailsView.updateMovieDetails(
-                                                movie.getTitle(),
-                                                ratingStr,
-                                                yearRuntimeGenre,
-                                                movie.getLanguage(),
-                                                plot,
-                                                dir,
-                                                "N/A", 
-                                                cast,
-                                                scaledPoster
-                                            );
-                                        } catch (Exception ignored) {}
-                                    }
-                                };
-                                posterWorker.execute();
-                            });
-                        }, err -> {
-                            loadOmdbFallback(movie, detailsView, yearRuntimeGenre, ratingStr, releaseYearStr, capturedMovieId);
-                        }, null);
-                    } else {
-                        loadOmdbFallback(movie, detailsView, yearRuntimeGenre, ratingStr, releaseYearStr, capturedMovieId);
-                    }
-                } catch (Exception e) {
-                    loadOmdbFallback(movie, detailsView, yearRuntimeGenre, ratingStr, releaseYearStr, capturedMovieId);
-                }
-            }
-        }.execute();
-        
-        // 6. Try TMDB Backdrop if available
-        if (movie.getTmdbBackdropPath() != null) {
-            new SwingWorker<Image, Void>() {
-                @Override
-                protected Image doInBackground() {
-                    return com.movieticket.util.ImageLoader.loadTmdbImage(movie.getTmdbBackdropPath(), "w1280");
-                }
-                @Override
-                protected void done() {
-                    if (selectedMovie == null || selectedMovie.getMovieId() != capturedMovieId) return;
-                    try {
-                        Image img = get();
-                        if (img != null) detailsView.setBackdropImage(img);
-                    } catch (Exception ignored) {}
-                }
-            }.execute();
-        } else {
-            detailsView.setBackdropImage(null);
-        }
-
-        // 7. Load shows asynchronously
-        loadShowsForMovie(capturedMovieId);
-    }
-        
-    private void loadOmdbFallback(Movie movie, com.movieticket.view.MovieDetailsView detailsView, String yearRuntimeGenre, String ratingStr, String releaseYearStr, int capturedMovieId) {
-        SwingWorker<String, Void> trailerCheckWorker = new SwingWorker<>() {
+        // 5. Independent Trailer Worker
+        new SwingWorker<String, Void>() {
             @Override
             protected String doInBackground() {
                 return com.movieticket.util.MovieTrailerService.getInstance().getTrailerUrl(movie.getTitle(), releaseYearStr);
             }
             @Override
             protected void done() {
+                if (selectedMovie == null || selectedMovie.getMovieId() != capturedMovieId) return;
                 try {
                     String trailerUrl = get();
-                    // detailsView.setTrailerState(trailerUrl != null && !trailerUrl.isBlank());
-                } catch (Exception ex) {
-                    // detailsView.setTrailerState(false);
-                }
+                    if (trailerUrl != null && !trailerUrl.isBlank()) {
+                        detailsView.setTrailerState(true);
+                    }
+                } catch (Exception ex) {}
             }
-        };
-        trailerCheckWorker.execute();
+        }.execute();
 
-        SwingWorker<Object[], Void> omdbWorker = new SwingWorker<>() {
+        // 6. Independent TMDB / OMDb Metadata Worker
+        new SwingWorker<Object[], Void>() {
             @Override
             protected Object[] doInBackground() {
-                com.movieticket.util.OmdbService omdbService = new com.movieticket.util.OmdbService();
-                com.movieticket.model.OmdbMovie omdbInfo = null;
+                Object[] result = new Object[6]; // [0]plot, [1]director, [2]writer, [3]stars, [4]posterImage, [5]backdropImage
+                String plot = "No description available.";
+                String dir = "N/A", writer = "N/A", stars = "N/A";
                 Image scaledPoster = null;
-
-                if (movie.getImdbId() != null && !movie.getImdbId().isBlank()) {
+                Image backdropImage = null;
+                
+                // Fetch TMDB mapping if needed
+                Integer tmdbId = movie.getTmdbId();
+                if (tmdbId == null || tmdbId <= 0) {
                     try {
-                        omdbInfo = omdbService.getMovieDetails(movie.getImdbId());
-                    } catch (Exception e) {}
+                        String query = movie.getTitle() + (releaseYearStr != null ? " " + releaseYearStr : "");
+                        java.util.List<com.movieticket.model.TmdbMovie> results = new com.movieticket.util.TmdbMovieService().searchMovies(query);
+                        if (results != null && !results.isEmpty()) {
+                            tmdbId = results.get(0).getTmdbId();
+                            movie.setTmdbId(tmdbId);
+                            movieDAO.updateTmdbMetadata(movie.getMovieId(), results.get(0));
+                        }
+                    } catch (Exception ignored) {}
                 }
 
-                String posterUrl = (movie.getPosterUrl() != null && !movie.getPosterUrl().isBlank()
-                                    && !"N/A".equalsIgnoreCase(movie.getPosterUrl()))
-                                   ? movie.getPosterUrl() : null;
-
-                if (posterUrl == null && omdbInfo != null && omdbInfo.getPosterUrl() != null) {
-                    posterUrl = omdbInfo.getPosterUrl();
+                boolean tmdbSuccess = false;
+                if (tmdbId != null && tmdbId > 0) {
+                    try {
+                        com.movieticket.model.TmdbMovie fullTmdb = new com.movieticket.util.TmdbMovieService().getMovieDetails(tmdbId);
+                        if (fullTmdb != null) {
+                            plot = fullTmdb.getOverview() != null && !fullTmdb.getOverview().isBlank() ? fullTmdb.getOverview() : plot;
+                            stars = fullTmdb.getCast() != null && !fullTmdb.getCast().isEmpty() ? fullTmdb.getCast().stream().map(c -> c.getName()).collect(java.util.stream.Collectors.joining(", ")) : stars;
+                            dir = fullTmdb.getCrew() != null ? fullTmdb.getCrew().stream().filter(c -> "Director".equals(c.getJob())).map(c -> c.getName()).findFirst().orElse(dir) : dir;
+                            
+                            scaledPoster = com.movieticket.util.ImageLoader.loadMoviePoster(movie, "w342", 300, 450);
+                            
+                            if (movie.getTmdbBackdropPath() != null) {
+                                backdropImage = com.movieticket.util.ImageLoader.loadTmdbImage(movie.getTmdbBackdropPath(), "w1280");
+                            }
+                            tmdbSuccess = true;
+                        }
+                    } catch (Exception ignored) {}
                 }
 
-                if (posterUrl == null && movie.getImdbId() == null && movie.getTitle() != null) {
+                // OMDb Fallback
+                if (!tmdbSuccess) {
                     try {
-                        java.util.List<com.movieticket.model.OmdbMovie> searchResults =
-                            omdbService.searchMovies(movie.getTitle());
-                        if (!searchResults.isEmpty()) {
-                            com.movieticket.model.OmdbMovie first = searchResults.get(0);
-                            if (first.getPosterUrl() != null) posterUrl = first.getPosterUrl();
-                            if (omdbInfo == null && first.getImdbId() != null) {
-                                try {
-                                    omdbInfo = omdbService.getMovieDetails(first.getImdbId());
-                                    if (omdbInfo != null && posterUrl == null && omdbInfo.getPosterUrl() != null) {
-                                        posterUrl = omdbInfo.getPosterUrl();
-                                    }
-                                } catch (Exception ignored) {}
+                        com.movieticket.util.OmdbService omdbService = new com.movieticket.util.OmdbService();
+                        com.movieticket.model.OmdbMovie omdbInfo = null;
+
+                        if (movie.getImdbId() != null && !movie.getImdbId().isBlank()) {
+                            omdbInfo = omdbService.getMovieDetails(movie.getImdbId());
+                        }
+
+                        if (omdbInfo == null) {
+                            java.util.List<com.movieticket.model.OmdbMovie> searchResults = omdbService.searchMovies(movie.getTitle());
+                            if (!searchResults.isEmpty() && searchResults.get(0).getImdbId() != null) {
+                                omdbInfo = omdbService.getMovieDetails(searchResults.get(0).getImdbId());
                             }
                         }
-                    } catch (Exception e) {}
+
+                        if (omdbInfo != null) {
+                            plot = omdbInfo.getPlot() != null && !omdbInfo.getPlot().isBlank() ? omdbInfo.getPlot() : plot;
+                            dir = omdbInfo.getDirector() != null && !omdbInfo.getDirector().isBlank() ? omdbInfo.getDirector() : dir;
+                            stars = omdbInfo.getActors() != null && !omdbInfo.getActors().isBlank() ? omdbInfo.getActors() : stars;
+                            writer = "N/A"; // OMDb returns writer, but we use actors for stars. Let's set writer if available.
+                            
+                            String posterUrl = (movie.getPosterUrl() != null && !movie.getPosterUrl().isBlank() && !"N/A".equalsIgnoreCase(movie.getPosterUrl())) ? movie.getPosterUrl() : omdbInfo.getPosterUrl();
+                            if (posterUrl != null && !"N/A".equalsIgnoreCase(posterUrl)) {
+                                scaledPoster = com.movieticket.util.ImageLoader.loadImage(posterUrl, 300, 450);
+                            }
+                        }
+                    } catch (Exception ignored) {}
                 }
 
-                if (posterUrl != null) {
-                    scaledPoster = com.movieticket.util.ImageLoader.loadImage(posterUrl, 300, 450);
+                // If even OMDb fails to find a poster, check if we have a local one
+                if (scaledPoster == null && movie.getPosterUrl() != null && !movie.getPosterUrl().isBlank() && !"N/A".equalsIgnoreCase(movie.getPosterUrl())) {
+                    scaledPoster = com.movieticket.util.ImageLoader.loadImage(movie.getPosterUrl(), 300, 450);
                 }
-                return new Object[]{ omdbInfo, scaledPoster };
+
+                result[0] = plot;
+                result[1] = dir;
+                result[2] = writer;
+                result[3] = stars;
+                result[4] = scaledPoster;
+                result[5] = backdropImage;
+                return result;
             }
 
             @Override
             protected void done() {
                 if (selectedMovie == null || selectedMovie.getMovieId() != capturedMovieId) return;
-                String finalYearRuntimeGenre = yearRuntimeGenre;
-                String plot   = "No description available.";
-                String dir    = "N/A", writer = "N/A", stars = "N/A";
-                Image scaledPoster = null;
-
                 try {
-                    Object[] result    = get();
-                    com.movieticket.model.OmdbMovie omdbInfo = (com.movieticket.model.OmdbMovie) result[0];
-                    scaledPoster = (Image) result[1];
-
-                    if (omdbInfo != null) {
-                        finalYearRuntimeGenre = (omdbInfo.getYear()    != null ? omdbInfo.getYear()    + " \u2022 " : "")
-                                              + (omdbInfo.getRuntime() != null ? omdbInfo.getRuntime() + " \u2022 " : "")
-                                              + (omdbInfo.getGenre()   != null ? omdbInfo.getGenre()   : "");
-                        plot   = omdbInfo.getPlot()     != null && !omdbInfo.getPlot().isBlank() ? omdbInfo.getPlot()     : plot;
-                        dir    = omdbInfo.getDirector() != null && !omdbInfo.getDirector().isBlank() ? omdbInfo.getDirector() : dir;
-                        writer = omdbInfo.getActors()   != null && !omdbInfo.getActors().isBlank() ? omdbInfo.getActors()   : writer;
-                        stars  = omdbInfo.getActors()   != null && !omdbInfo.getActors().isBlank() ? omdbInfo.getActors()   : stars;
+                    Object[] result = get();
+                    detailsView.setPlot((String) result[0]);
+                    detailsView.setCastAndCrew((String) result[1], (String) result[2], (String) result[3]);
+                    detailsView.setPoster((Image) result[4]);
+                    
+                    if (result[5] != null) {
+                        detailsView.setBackdropImage((Image) result[5]);
+                    } else {
+                        detailsView.setBackdropImage(null);
                     }
-                } catch (Exception ex) {
-                    System.err.println("[OmdbFallback] " + ex.getMessage());
-                } finally {
-                    detailsView.updateMovieDetails(
-                        movie.getTitle(),
-                        ratingStr,
-                        finalYearRuntimeGenre,
-                        movie.getLanguage(),
-                        plot,
-                        dir,
-                        writer,
-                        stars,
-                        scaledPoster
-                    );
-                }
+                } catch (Exception ignored) {}
             }
-        };
-        omdbWorker.execute();
+        }.execute();
+
+        // 7. Load shows asynchronously
+        loadShowsForMovie(capturedMovieId);
+        
+        // 8. Load Similar Movies asynchronously
+        detailsView.getSimilarMoviesGridPanel().removeAll();
+        detailsView.getSimilarMoviesGridPanel().add(new JLabel(" Loading similar movies..."));
+        detailsView.getSimilarMoviesGridPanel().revalidate();
+        detailsView.getSimilarMoviesGridPanel().repaint();
+        
+        new SwingWorker<java.util.List<Movie>, Void>() {
+            @Override
+            protected java.util.List<Movie> doInBackground() {
+                com.movieticket.service.SimilarMoviesService sms = new com.movieticket.service.SimilarMoviesService();
+                java.util.List<Movie> allActive = cachedMovies != null ? cachedMovies : movieDAO.getActiveMovies(50);
+                return sms.getSimilarMovies(movie, allActive);
+            }
+            @Override
+            protected void done() {
+                if (selectedMovie == null || selectedMovie.getMovieId() != capturedMovieId) return;
+                try {
+                    java.util.List<Movie> similar = get();
+                    detailsView.getSimilarMoviesGridPanel().removeAll();
+                    if (similar.isEmpty()) {
+                        detailsView.getSimilarMoviesGridPanel().add(new JLabel(" No similar movies found."));
+                    } else {
+                        for (Movie simMovie : similar) {
+                            com.movieticket.view.components.MovieCardPanel card = new com.movieticket.view.components.MovieCardPanel(simMovie);
+                            card.setOnClickAction(() -> handleMovieCardClick(simMovie));
+                            card.setOnBookAction(() -> {
+                                selectedMovie = simMovie;
+                                view.getShowSelectionView().getMovieTitleLabel().setText(simMovie.getTitle());
+                                loadShowsForMovie(simMovie.getMovieId());
+                                view.showCard("Select Show");
+                            });
+                            detailsView.getSimilarMoviesGridPanel().add(card);
+                        }
+                    }
+                    detailsView.getSimilarMoviesGridPanel().revalidate();
+                    detailsView.getSimilarMoviesGridPanel().repaint();
+                } catch (Exception ignored) {}
+            }
+        }.execute();
     }
     
     private void handleWatchlistToggle() {
@@ -938,6 +1136,18 @@ public class UserDashboardController {
                     currentMovieShows = get();
                     updateShowFilterDropdowns(currentMovieShows);
                     populateShowsTable(currentMovieShows);
+
+                    boolean isUpcoming = "UPCOMING".equalsIgnoreCase(selectedMovie.getStatusCalculated()) || selectedMovie.isUpcoming();
+                    if (isUpcoming) {
+                        view.getMovieDetailsView().getBtnBookTickets().setText("COMING SOON (TICKETS NOT OPEN)");
+                        view.getMovieDetailsView().getBtnBookTickets().setEnabled(false);
+                    } else if (currentMovieShows.isEmpty()) {
+                        view.getMovieDetailsView().getBtnBookTickets().setText("NO SHOWTIMES AVAILABLE");
+                        view.getMovieDetailsView().getBtnBookTickets().setEnabled(false);
+                    } else {
+                        view.getMovieDetailsView().getBtnBookTickets().setText("BOOK TICKETS");
+                        view.getMovieDetailsView().getBtnBookTickets().setEnabled(true);
+                    }
                 } catch (Exception ex) {
                     System.err.println("[UserDashboardController] Error loading shows for movie: " + ex.getMessage());
                 }
@@ -1108,19 +1318,30 @@ public class UserDashboardController {
     }
 
     private void handleRefresh() {
-        if (!view.getMovieListView().getRefreshButton().isEnabled()) return;
+        JButton refreshBtn = view.getMovieListView().getRefreshButton();
+        if (!refreshBtn.isEnabled()) return;
+        refreshBtn.setEnabled(false);
+        refreshBtn.setText(" Syncing...");
         view.getHeaderSearchField().setText("");
+        if (view.getMovieListView().getSearchField() != null) {
+            view.getMovieListView().getSearchField().setText("");
+        }
         view.getMovieListView().getGenreFilterCombo().setSelectedIndex(0);
         view.getMovieListView().getLanguageFilterCombo().setSelectedIndex(0);
+        view.getMovieListView().showSearchResults(false);
         selectedMovie = null;
+
         new SwingWorker<Void, Void>() {
             @Override
             protected Void doInBackground() {
                 initTheatreCache();
+                com.movieticket.util.DatabaseSeeder.syncLiveMoviesFromTmdb(null, null);
                 return null;
             }
             @Override
             protected void done() {
+                refreshBtn.setEnabled(true);
+                refreshBtn.setText(" Refresh Latest");
                 loadMovies();
             }
         }.execute();

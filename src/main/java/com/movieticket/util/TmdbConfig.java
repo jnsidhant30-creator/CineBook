@@ -25,7 +25,7 @@ public final class TmdbConfig {
     // =========================================================================
     // Defaults
     // =========================================================================
-    public static final String DEFAULT_BASE_URL  = "https://api.themoviedb.org/3";
+    public static final String DEFAULT_BASE_URL  = "https://api.tmdb.org/3";
     public static final String DEFAULT_IMAGE_URL = "https://image.tmdb.org/t/p/";
 
     // =========================================================================
@@ -60,6 +60,10 @@ public final class TmdbConfig {
             raw = System.getProperty(ENV_TOKEN);
         }
         if (raw == null || raw.isBlank()) {
+            // Check db.properties as additional fallback
+            raw = readKeyFromProperties();
+        }
+        if (raw == null || raw.isBlank()) {
             throw new MissingTokenException(
                 "TMDB API token not configured.\n" +
                 "Please set the environment variable: " + ENV_TOKEN + "\n" +
@@ -78,6 +82,20 @@ public final class TmdbConfig {
         System.out.println("[TmdbConfig] TMDB token configured: true (length=" + this.token.length() + ")");
         System.out.println("[TmdbConfig] TMDB base URL: " + this.baseUrl);
         System.out.println("[TmdbConfig] TMDB image URL: " + this.imageBaseUrl);
+    }
+
+    private static String readKeyFromProperties() {
+        try (java.io.InputStream in = TmdbConfig.class.getClassLoader().getResourceAsStream("db.properties")) {
+            if (in != null) {
+                java.util.Properties props = new java.util.Properties();
+                props.load(in);
+                String k = props.getProperty("tmdb.api.key");
+                if (k != null && !k.isBlank()) return k.trim();
+                k = props.getProperty(ENV_TOKEN);
+                if (k != null && !k.isBlank()) return k.trim();
+            }
+        } catch (Exception ignored) {}
+        return null;
     }
 
     /**
@@ -105,6 +123,9 @@ public final class TmdbConfig {
             String raw = System.getenv(ENV_TOKEN);
             if (raw == null || raw.isBlank()) {
                 raw = System.getProperty(ENV_TOKEN);
+            }
+            if (raw == null || raw.isBlank()) {
+                raw = readKeyFromProperties();
             }
             return raw != null && !raw.isBlank();
         } catch (Exception e) {

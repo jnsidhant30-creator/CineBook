@@ -176,10 +176,17 @@ public class Movie {
     }
 
     public String getStatusCalculated() {
-        if (releaseDate == null) return "NOW SHOWING";
+        if (releaseDate == null) return "UPCOMING";
         java.time.LocalDate rel = releaseDate.toLocalDate();
-        java.time.LocalDate today = java.time.LocalDate.now();
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
         return rel.isAfter(today) ? "UPCOMING" : "NOW SHOWING";
+    }
+
+    public boolean isUpcoming() {
+        if (releaseDate == null) return true;
+        java.time.LocalDate rel = releaseDate.toLocalDate();
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        return rel.isAfter(today);
     }
 
     @Override

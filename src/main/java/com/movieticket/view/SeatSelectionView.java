@@ -51,6 +51,9 @@ public class SeatSelectionView extends JPanel {
     private JButton clearSelectionButton;
     private JButton backButton;
 
+    // Callbacks
+    private java.awt.event.ActionListener seatToggleListener;
+
     public SeatSelectionView() {
         setLayout(new BorderLayout(15, 15));
         setOpaque(false);
@@ -318,6 +321,8 @@ public class SeatSelectionView extends JPanel {
     }
 
     public void buildSeatMap(List<Seat> seats, Set<Integer> bookedSeatIds, Set<Integer> heldByMe, Set<Integer> heldByOther, ActionListener seatClickListener) {
+        this.seatToggleListener = seatClickListener;
+        
         seatMapContainer.removeAll();
         seatButtonMap.clear();
         seatObjectMap.clear();
@@ -643,13 +648,8 @@ public class SeatSelectionView extends JPanel {
             }
         }
 
-        List<Seat> sel = getSelectedSeats();
-        List<String> names = new ArrayList<>();
-        for (Seat s : sel) {
-            names.add(s.getSeatNumber());
+        if (seatToggleListener != null) {
+            seatToggleListener.actionPerformed(new java.awt.event.ActionEvent(this, java.awt.event.ActionEvent.ACTION_PERFORMED, "SmartRecommend"));
         }
-        selectedSeatsLabel.setText(String.join(", ", names));
-        ticketCountLabel.setText("Tickets: " + sel.size());
-        totalAmountLabel.setText("Check dynamic total at checkout");
     }
 }

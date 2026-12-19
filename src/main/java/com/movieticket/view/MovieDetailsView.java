@@ -48,6 +48,9 @@ public class MovieDetailsView extends JPanel {
     // Trailer Panel (kept for controller compatibility)
     private JPanel trailerPanel;
 
+    // Similar Movies Grid
+    private com.movieticket.view.components.ResponsiveGridPanel similarMoviesGridPanel;
+
     // Backdrop label kept for API compat but never shown
     private JLabel backdropLabel;
 
@@ -254,6 +257,28 @@ public class MovieDetailsView extends JPanel {
         trailerPanel.setVisible(false);
         mainContent.add(trailerPanel);
 
+        // ---- SIMILAR MOVIES SECTION ----
+        JPanel similarMoviesContainer = new JPanel();
+        similarMoviesContainer.setLayout(new BoxLayout(similarMoviesContainer, BoxLayout.Y_AXIS));
+        similarMoviesContainer.setOpaque(false);
+        similarMoviesContainer.setBorder(new EmptyBorder(20, 24, 20, 24));
+        similarMoviesContainer.setAlignmentX(Component.LEFT_ALIGNMENT);
+        
+        JLabel similarHeader = new JLabel("SIMILAR MOVIES");
+        similarHeader.setFont(ThemeManager.getFont(Font.BOLD, 16));
+        similarHeader.setForeground(CineBookTheme.TEXT_PRIMARY);
+        similarHeader.setIcon(FontIcon.of(FontAwesomeSolid.FILM, 16, CineBookTheme.ACCENT_CYAN));
+        similarHeader.setIconTextGap(10);
+        similarHeader.setAlignmentX(Component.LEFT_ALIGNMENT);
+        similarMoviesContainer.add(similarHeader);
+        similarMoviesContainer.add(Box.createVerticalStrut(12));
+        
+        similarMoviesGridPanel = new com.movieticket.view.components.ResponsiveGridPanel();
+        similarMoviesGridPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        similarMoviesContainer.add(similarMoviesGridPanel);
+        
+        mainContent.add(similarMoviesContainer);
+
         // ---- SCROLL PANE ----
         JScrollPane scrollPane = new JScrollPane(mainContent);
         scrollPane.setOpaque(false);
@@ -273,6 +298,7 @@ public class MovieDetailsView extends JPanel {
     public JButton getBtnFavorite()     { return btnFavorite; }
     public JButton getBtnWatchlist()    { return btnWatchlist; }
     public JPanel  getTrailerPanel()    { return trailerPanel; }
+    public com.movieticket.view.components.ResponsiveGridPanel getSimilarMoviesGridPanel() { return similarMoviesGridPanel; }
 
     public void setTrailerState(boolean available) {
         btnWatchTrailer.setEnabled(true);
@@ -371,4 +397,44 @@ public class MovieDetailsView extends JPanel {
             ThemeManager.styleSecondaryButton(btnWatchlist);
         }
     }
+
+    // --- Progressive Loading Methods ---
+
+    public void setBaseDetails(String title, String rating, String yearRuntimeGenre, String language) {
+        lblTitle.setText(sanitize(title));
+        lblRating.setText(" " + sanitize(rating));
+        lblYearRuntimeGenre.setText(sanitize(yearRuntimeGenre));
+        lblLanguage.setText(sanitize(language));
+        revalidate();
+        repaint();
+    }
+
+    public void setPlot(String plot) {
+        txtPlot.setText(sanitize(plot));
+        txtPlot.setCaretPosition(0);
+        revalidate();
+        repaint();
+    }
+
+    public void setCastAndCrew(String director, String writer, String stars) {
+        lblDirector.setText("Director: " + sanitize(director));
+        lblWriter.setText("Writer: " + sanitize(writer));
+        lblStars.setText("Stars: " + sanitize(stars));
+        revalidate();
+        repaint();
+    }
+
+    public void setPoster(Image posterImage) {
+        if (posterImage != null) {
+            Image scaled = posterImage.getScaledInstance(310, 460, Image.SCALE_SMOOTH);
+            posterLabel.setIcon(new ImageIcon(scaled));
+            posterLabel.setText("");
+        } else {
+            posterLabel.setIcon(null);
+            posterLabel.setText("No Poster Available");
+        }
+        revalidate();
+        repaint();
+    }
+
 }

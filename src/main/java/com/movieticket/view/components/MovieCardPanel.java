@@ -24,10 +24,19 @@ public class MovieCardPanel extends GlassCardPanel {
     private Runnable onBookAction;
 
     public MovieCardPanel(Movie movie) {
+        this(movie, false);
+    }
+
+    public MovieCardPanel(Movie movie, boolean hasShows) {
         super(new BorderLayout(5, 5));
         this.movie = movie;
         
-        setTopAccent(CineBookTheme.ACCENT_PURPLE, 2);
+        boolean isUpcoming = movie != null && ("UPCOMING".equalsIgnoreCase(movie.getStatusCalculated()) || movie.isUpcoming());
+        if (isUpcoming) {
+            setTopAccent(CineBookTheme.ACCENT_CYAN, 2);
+        } else {
+            setTopAccent(CineBookTheme.ACCENT_PURPLE, 2);
+        }
         setBorder(new EmptyBorder(10, 10, 10, 10));
         // We will let ResponsiveGridPanel handle the preferred size dynamically
 
@@ -99,7 +108,8 @@ public class MovieCardPanel extends GlassCardPanel {
         infoPanel.setOpaque(false);
         infoPanel.setBorder(new EmptyBorder(10, 0, 0, 0));
 
-        String safeTitle = movie.getTitle().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        String rawTitle = (movie != null && movie.getTitle() != null) ? movie.getTitle() : "Untitled";
+        String safeTitle = rawTitle.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
         titleLabel = new JLabel("<html><div style='text-align: center; width: 100%;'>" + safeTitle + "</div></html>");
         titleLabel.setFont(ThemeManager.getFont(Font.BOLD, 15));
         titleLabel.setForeground(CineBookTheme.TEXT_PRIMARY);
@@ -111,33 +121,67 @@ public class MovieCardPanel extends GlassCardPanel {
         titleLabel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
         titleLabel.setVerticalAlignment(SwingConstants.TOP);
 
-        String ratingText = movie.getRating() != null ? movie.getRating().toPlainString() : "N/A";
-        String genreText = movie.getGenre() != null ? movie.getGenre() : "";
+        String ratingText = (movie != null && movie.getRating() != null && movie.getRating().doubleValue() > 0)
+                ? movie.getRating().toPlainString() : "";
+        String genreText = (movie != null && movie.getGenre() != null) ? movie.getGenre() : "";
         if (genreText.length() > 15) {
             genreText = genreText.substring(0, 14) + "…";
         }
         
-        String subtitleText = "<html><div style='text-align: center;'><b>★ " + ratingText + "</b> &nbsp;•&nbsp; " + genreText + "</div></html>";
+        String subtitleText;
+        if (isUpcoming) {
+            if (movie != null && movie.getReleaseDate() != null) {
+                subtitleText = "<html><div style='text-align: center; color: #38bdf8;'><b>Releases: " + movie.getReleaseDate().toString() + "</b></div></html>";
+            } else {
+                subtitleText = "<html><div style='text-align: center; color: #38bdf8;'><b>Release Date TBA</b></div></html>";
+            }
+        } else {
+            String star = ratingText.isEmpty() ? "" : "<b>★ " + ratingText + "</b> &nbsp;•&nbsp; ";
+            subtitleText = "<html><div style='text-align: center;'>" + star + genreText + "</div></html>";
+        }
+
         subtitleLabel = new JLabel(subtitleText);
         subtitleLabel.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        subtitleLabel.setForeground(CineBookTheme.ACCENT_GOLD);
+        subtitleLabel.setForeground(isUpcoming ? CineBookTheme.ACCENT_CYAN : CineBookTheme.ACCENT_GOLD);
         subtitleLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
         subtitleLabel.setPreferredSize(new Dimension(0, 20));
         subtitleLabel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 20));
         
-        bookButton = new JButton("BOOK TICKETS");
-        ThemeManager.stylePrimaryButton(bookButton);
-        bookButton.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        bookButton.setPreferredSize(new Dimension(140, 32));
-        bookButton.setMaximumSize(new Dimension(160, 32));
-        bookButton.setAlignmentX(Component.CENTER_ALIGNMENT);
-        bookButton.setCursor(new Cursor(Cursor.HAND_CURSOR));
-
-        bookButton.addActionListener(e -> {
-            if (onBookAction != null) onBookAction.run();
-            else 
-            if (onClickAction != null) onClickAction.run();
-        });
+        if (isUpcoming) {
+            bookButton = new JButton("COMING SOON");
+            ThemeManager.styleSecondaryButton(bookButton);
+            bookButton.setFont(new Font("Segoe UI", Font.BOLD, 12));
+            bookButton.setPreferredSize(new Dimension(140, 32));
+            bookButton.setMaximumSize(new Dimension(160, 32));
+            bookButton.setAlignmentX(Component.CENTER_ALIGNMENT);
+            bookButton.setCursor(new Cursor(Cursor.HAND_CURSOR));
+            bookButton.addActionListener(e -> {
+                if (onClickAction != null) onClickAction.run();
+            });
+        } else if (!hasShows) {
+            bookButton = new JButton("VIEW DETAILS");
+            ThemeManager.styleSecondaryButton(bookButton);
+            bookButton.setFont(new Font("Segoe UI", Font.BOLD, 12));
+            bookButton.setPreferredSize(new Dimension(140, 32));
+            bookButton.setMaximumSize(new Dimension(160, 32));
+            bookButton.setAlignmentX(Component.CENTER_ALIGNMENT);
+            bookButton.setCursor(new Cursor(Cursor.HAND_CURSOR));
+            bookButton.addActionListener(e -> {
+                if (onClickAction != null) onClickAction.run();
+            });
+        } else {
+            bookButton = new JButton("BOOK TICKETS");
+            ThemeManager.stylePrimaryButton(bookButton);
+            bookButton.setFont(new Font("Segoe UI", Font.BOLD, 12));
+            bookButton.setPreferredSize(new Dimension(140, 32));
+            bookButton.setMaximumSize(new Dimension(160, 32));
+            bookButton.setAlignmentX(Component.CENTER_ALIGNMENT);
+            bookButton.setCursor(new Cursor(Cursor.HAND_CURSOR));
+            bookButton.addActionListener(e -> {
+                if (onBookAction != null) onBookAction.run();
+                else if (onClickAction != null) onClickAction.run();
+            });
+        }
 
         infoPanel.add(titleLabel);
         infoPanel.add(Box.createVerticalStrut(2));
@@ -172,6 +216,9 @@ public class MovieCardPanel extends GlassCardPanel {
     public void setOnBookAction(Runnable action) { this.onBookAction = action; }
     public void setOnClickAction(Runnable action) {
         this.onClickAction = action;
+    }
+    public JButton getBookButton() {
+        return bookButton;
     }
 
     private void loadPosterAsync() {

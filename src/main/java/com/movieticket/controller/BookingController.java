@@ -401,6 +401,15 @@ public class BookingController {
     }
 
     private void clearSeatSelection() {
+        if (!activeSelectedSeats.isEmpty() && activeShow != null) {
+            int userId = UserSession.getInstance().getUserId();
+            java.util.List<Integer> idsToRelease = new java.util.ArrayList<>();
+            for (Seat s : activeSelectedSeats) {
+                idsToRelease.add(s.getSeatId());
+            }
+            seatHoldService.releaseSeats(activeShow.getShowId(), idsToRelease, userId);
+            stopHoldCountdown();
+        }
         activeSelectedSeats.clear();
         activeTotalAmount = BigDecimal.ZERO;
         seatSelectionView.clearSelection();
@@ -613,7 +622,69 @@ public class BookingController {
         }
         paymentView.getCinePointsDiscountLabel().setText("-₹0.00");
 
+        loadSuggestedCoupons(currentUser.getUserId(), verifiedTotal);
+
         userDashboardCardLayout.show(userDashboardContentPanel, "Payment");
+    }
+    
+    private void loadSuggestedCoupons(int userId, BigDecimal subtotal) {
+        paymentView.getSuggestedCouponsPanel().removeAll();
+        paymentView.getSuggestedCouponsPanel().add(new JLabel(" Loading suggested coupons..."));
+        paymentView.getSuggestedCouponsPanel().revalidate();
+        paymentView.getSuggestedCouponsPanel().repaint();
+        
+        new SwingWorker<java.util.List<com.movieticket.service.DynamicCouponSuggestionService.CouponSuggestion>, Void>() {
+            @Override
+            protected java.util.List<com.movieticket.service.DynamicCouponSuggestionService.CouponSuggestion> doInBackground() {
+                com.movieticket.service.DynamicCouponSuggestionService service = new com.movieticket.service.DynamicCouponSuggestionService();
+                return service.getSuggestedCoupons(userId, subtotal);
+            }
+            @Override
+            protected void done() {
+                try {
+                    java.util.List<com.movieticket.service.DynamicCouponSuggestionService.CouponSuggestion> suggestions = get();
+                    paymentView.getSuggestedCouponsPanel().removeAll();
+                    
+                    if (suggestions.isEmpty()) {
+                        paymentView.getSuggestedCouponsPanel().setVisible(false);
+                    } else {
+                        paymentView.getSuggestedCouponsPanel().setVisible(true);
+                        JLabel titleLabel = new JLabel("AVAILABLE FOR YOU:");
+                        titleLabel.setFont(com.movieticket.util.ThemeManager.getFont(Font.BOLD, 12));
+                        titleLabel.setForeground(com.movieticket.util.CineBookTheme.TEXT_MUTED);
+                        paymentView.getSuggestedCouponsPanel().add(titleLabel);
+                        paymentView.getSuggestedCouponsPanel().add(Box.createVerticalStrut(5));
+                        
+                        for (com.movieticket.service.DynamicCouponSuggestionService.CouponSuggestion s : suggestions) {
+                            JPanel row = new JPanel(new java.awt.BorderLayout(10, 0));
+                            row.setOpaque(false);
+                            
+                            JLabel descLabel = new JLabel("<html><b>" + s.getCoupon().getCode() + "</b> - Save ₹" + s.getDiscountAmount().setScale(2) + "</html>");
+                            descLabel.setFont(com.movieticket.util.ThemeManager.getFont(Font.PLAIN, 12));
+                            descLabel.setForeground(com.movieticket.util.CineBookTheme.SUCCESS_COLOR);
+                            
+                            JButton btnUse = new JButton("APPLY");
+                            com.movieticket.util.ThemeManager.styleSuccessButton(btnUse);
+                            btnUse.setFont(com.movieticket.util.ThemeManager.getFont(Font.BOLD, 10));
+                            btnUse.setMargin(new java.awt.Insets(2, 5, 2, 5));
+                            
+                            btnUse.addActionListener(e -> {
+                                paymentView.getCouponCodeField().setText(s.getCoupon().getCode());
+                                handleCouponApply();
+                            });
+                            
+                            row.add(descLabel, java.awt.BorderLayout.CENTER);
+                            row.add(btnUse, java.awt.BorderLayout.EAST);
+                            
+                            paymentView.getSuggestedCouponsPanel().add(row);
+                            paymentView.getSuggestedCouponsPanel().add(Box.createVerticalStrut(5));
+                        }
+                    }
+                    paymentView.getSuggestedCouponsPanel().revalidate();
+                    paymentView.getSuggestedCouponsPanel().repaint();
+                } catch (Exception ignored) {}
+            }
+        }.execute();
     }
 
     private void handleCouponApply() {
@@ -645,6 +716,9 @@ public class BookingController {
                 paymentView.getUseCinePointsCheckbox().setToolTipText(null);
             }
             
+            // Hide suggested coupons since one is already applied
+            paymentView.getSuggestedCouponsPanel().setVisible(false);
+            
             recalculateFinalTotal();
         } else {
             paymentView.getCouponMessageLabel().setText(result.getMessage());
@@ -652,6 +726,12 @@ public class BookingController {
             paymentView.getCouponDiscountLabel().setText("-₹0.00");
             appliedCoupon = null;
             couponDiscount = BigDecimal.ZERO;
+            
+            // Reload suggestions just in case
+            if (activeBooking != null) {
+                loadSuggestedCoupons(userId, activeBooking.getTotalAmount());
+            }
+            
             recalculateFinalTotal();
         }
     }
@@ -671,6 +751,12 @@ public class BookingController {
         
         paymentView.getUseCinePointsCheckbox().setEnabled(true);
         paymentView.getUseCinePointsCheckbox().setToolTipText(null);
+        
+        // Reload suggestions
+        int userId = UserSession.getInstance().getUserId();
+        if (activeBooking != null) {
+            loadSuggestedCoupons(userId, activeBooking.getTotalAmount());
+        }
         
         recalculateFinalTotal();
     }
@@ -914,6 +1000,11 @@ public class BookingController {
                 String paymentMethod = optPayment.map(com.movieticket.model.Payment::getPaymentMethod).orElse("N/A");
                 String txnId = optPayment.map(com.movieticket.model.Payment::getTransactionId).orElse("N/A");
 
+                com.movieticket.model.Refund refund = null;
+                if ("CANCELLED".equalsIgnoreCase(b.getStatus())) {
+                    refund = new com.movieticket.dao.CancellationDAO().getRefundByBookingId(b.getBookingId());
+                }
+
                 historyView.addBookingCard(
                         "BKG" + b.getBookingId(),
                         formattedDate,
@@ -927,7 +1018,8 @@ public class BookingController {
                         formattedAmount,
                         b.getStatus(),
                         paymentMethod,
-                        txnId
+                        txnId,
+                        refund
                 );
             }
         } catch (Exception ex) {
@@ -1113,24 +1205,32 @@ public class BookingController {
             return;
         }
 
-        Optional<Booking> optBooking = bookingDAO.getBookingByIdAndUser(bookingId, currentUser.getUserId());
-        if (optBooking.isEmpty()) {
-            JOptionPane.showMessageDialog(historyView, "Access denied. Booking not found or does not belong to you.",
-                    "Security Error", JOptionPane.ERROR_MESSAGE);
+        com.movieticket.util.BookingCancellationService cancellationService = new com.movieticket.util.BookingCancellationService();
+        com.movieticket.util.BookingCancellationService.CancellationEligibilityResult result = cancellationService.checkEligibility(bookingId, currentUser.getUserId());
+
+        if (!result.isEligible) {
+            JOptionPane.showMessageDialog(historyView, result.message, "Cancellation Error", JOptionPane.ERROR_MESSAGE);
             return;
         }
 
-        Booking b = optBooking.get();
-        if ("CANCELLED".equalsIgnoreCase(b.getStatus())) {
-            JOptionPane.showMessageDialog(historyView, "Booking BKG" + bookingId + " is already cancelled.",
-                    "Already Cancelled", JOptionPane.INFORMATION_MESSAGE);
-            return;
-        }
+        // Fetch seat information and details for display
+        Booking b = result.booking;
+        Optional<com.movieticket.model.Show> optShow = showDAO.getShowById(b.getShowId());
+        String movieTitle = optShow.flatMap(s -> movieDAO.getMovieById(s.getMovieId())).map(com.movieticket.model.Movie::getTitle).orElse("Unknown Movie");
+        String theatreName = optShow.flatMap(s -> theatreDAO.getTheatreById(s.getTheatreId())).map(com.movieticket.model.Theatre::getTheatreName).orElse("Unknown Theatre");
+        String showDate = optShow.map(s -> s.getShowDate() != null ? s.getShowDate().toString() : "—").orElse("—");
+        String showTime = optShow.map(s -> s.getShowTime() != null ? s.getShowTime().toString() : "—").orElse("—");
+        
+        java.util.List<String> seatNumbers = bookingDAO.getSeatNumbersForBooking(bookingId);
+        String seatsStr = seatNumbers.isEmpty() ? "—" : String.join(", ", seatNumbers);
 
-        Object[] options = {"YES, CANCEL BOOKING", "KEEP BOOKING"};
+        String dialogMessage = String.format("Cancel this booking?\n\nMovie: %s\nTheatre: %s\nDate: %s\nTime: %s\nSeats: %s\nRefund Amount: ₹%s\n\nThis will cancel the booking and release the selected seats.",
+                movieTitle, theatreName, showDate, showTime, seatsStr, b.getTotalAmount().setScale(2));
+
+        Object[] options = {"CONFIRM CANCELLATION", "KEEP BOOKING"};
         int choice = JOptionPane.showOptionDialog(
                 historyView,
-                "Are you sure you want to cancel booking BKG" + bookingId + "?\nThis action will release your reserved seats for other customers.",
+                dialogMessage,
                 "Confirm Booking Cancellation",
                 JOptionPane.YES_NO_OPTION,
                 JOptionPane.WARNING_MESSAGE,
@@ -1140,28 +1240,35 @@ public class BookingController {
         );
 
         if (choice == 0) {
-            boolean updated = bookingDAO.updateBookingStatus(bookingId, "CANCELLED");
-            if (updated) {
-                cinePointsService.cancelPendingPoints(bookingId);
-                JOptionPane.showMessageDialog(historyView,
-                        "Booking BKG" + bookingId + " has been successfully cancelled.\nYour reserved seats are now available again.",
-                        "Booking Cancelled", JOptionPane.INFORMATION_MESSAGE);
-                loadUserBookingHistory();
-
-                // Send Booking Cancellation Notification
-                User currentCustomer = UserSession.getInstance().getCurrentUser();
-                if (currentCustomer != null) {
-                    new NotificationController().sendBookingCancellation(
-                            currentCustomer.getUserId(),
-                            bookingId,
-                            "Movie Booking"
-                    );
+            historyView.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR));
+            SwingWorker<Boolean, Void> worker = new SwingWorker<>() {
+                @Override
+                protected Boolean doInBackground() throws Exception {
+                    return cancellationService.cancelBooking(currentUser.getUserId(), b);
                 }
-            } else {
-                JOptionPane.showMessageDialog(historyView,
-                        "Unable to cancel booking due to a database error.",
-                        "Cancellation Error", JOptionPane.ERROR_MESSAGE);
-            }
+
+                @Override
+                protected void done() {
+                    historyView.setCursor(java.awt.Cursor.getDefaultCursor());
+                    try {
+                        boolean updated = get();
+                        if (updated) {
+                            com.movieticket.model.Refund refund = cancellationService.getRefundDetails(bookingId);
+                            String successMsg = String.format("TICKET CANCELLED\n\nBooking ID: BKG%d\nRefund Amount: ₹%s\nRefund Reference: %s\nRefund Status: %s\n\nSelected seats have been released.",
+                                    bookingId, refund.getRefundAmount(), refund.getRefundReference(), refund.getStatus());
+                            
+                            JOptionPane.showMessageDialog(historyView, successMsg, "Booking Cancelled", JOptionPane.INFORMATION_MESSAGE);
+                            loadUserBookingHistory();
+                        } else {
+                            JOptionPane.showMessageDialog(historyView, "Unable to cancel booking due to a database error.", "Error", JOptionPane.ERROR_MESSAGE);
+                        }
+                    } catch (Exception ex) {
+                        ex.printStackTrace();
+                        JOptionPane.showMessageDialog(historyView, "An unexpected error occurred.", "Error", JOptionPane.ERROR_MESSAGE);
+                    }
+                }
+            };
+            worker.execute();
         }
     }
 }

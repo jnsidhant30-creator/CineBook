@@ -14,6 +14,14 @@ public class Main {
 
     public static void main(String[] args) {
 
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            try (java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.FileWriter("C:\\NSP\\MovieTicketManagementSystem\\crash.log", true))) {
+                pw.println("Uncaught in thread " + thread.getName() + " at " + java.time.LocalDateTime.now() + ":");
+                throwable.printStackTrace(pw);
+                pw.flush();
+            } catch (Exception ignored) {}
+        });
+
         // Set global Swing dark cinema theme
         try {
             UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
@@ -24,23 +32,39 @@ public class Main {
 
         // Launch the application on the Event Dispatch Thread
         SwingUtilities.invokeLater(() -> {
-            System.out.println("===========================================");
-            System.out.println("  " + com.movieticket.util.ThemeManager.APP_DISPLAY_NAME + " — " + com.movieticket.util.ThemeManager.APP_SUBTITLE);
-            System.out.println("  Version: 1.0-SNAPSHOT");
-            System.out.println("  Java: " + System.getProperty("java.version"));
-            System.out.println("===========================================");
+            try {
+                System.out.println("===========================================");
+                System.out.println("  " + com.movieticket.util.ThemeManager.APP_DISPLAY_NAME + " — " + com.movieticket.util.ThemeManager.APP_SUBTITLE);
+                System.out.println("  Version: 1.0-SNAPSHOT");
+                System.out.println("  Java: " + System.getProperty("java.version"));
+                System.out.println("===========================================");
 
-            // Initialize DAO and Controller
-            UserDAO userDAO = new UserDAO();
-            AuthenticationController authController = new AuthenticationController(userDAO);
+                // Initialize DAO and Controller
+                UserDAO userDAO = new UserDAO();
+                AuthenticationController authController = new AuthenticationController(userDAO);
 
-            // Start application at LoginFrame
-            authController.startApplication();
+                // Start application at LoginFrame
+                authController.startApplication();
+            } catch (Throwable t) {
+                try (java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.FileWriter("C:\\NSP\\MovieTicketManagementSystem\\crash.log", true))) {
+                    pw.println("Error in invokeLater at " + java.time.LocalDateTime.now() + ":");
+                    t.printStackTrace(pw);
+                    pw.flush();
+                } catch (Exception ignored) {}
+            }
         });
 
         // Seed 2026 Movies asynchronously to avoid blocking the GUI
         new Thread(() -> {
-            com.movieticket.util.DatabaseSeeder.seed2026Movies();
+            try {
+                com.movieticket.util.DatabaseSeeder.seed2026Movies();
+            } catch (Throwable t) {
+                try (java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.FileWriter("C:\\NSP\\MovieTicketManagementSystem\\crash.log", true))) {
+                    pw.println("Error in seed thread at " + java.time.LocalDateTime.now() + ":");
+                    t.printStackTrace(pw);
+                    pw.flush();
+                } catch (Exception ignored) {}
+            }
         }).start();
     }
 }

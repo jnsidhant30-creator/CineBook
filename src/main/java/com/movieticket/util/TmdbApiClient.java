@@ -43,7 +43,31 @@ public class TmdbApiClient {
      */
     public String getJson(String endpoint, String queryParams) {
         TmdbConfig config = TmdbConfig.getInstance();
-        String urlString = config.getBaseUrl() + endpoint;
+        String primaryBase = config.getBaseUrl();
+        String fallbackBase = primaryBase.contains("api.tmdb.org") 
+                ? "https://api.themoviedb.org/3" 
+                : "https://api.tmdb.org/3";
+
+        try {
+            return executeGet(primaryBase, endpoint, queryParams);
+        } catch (Exception ex) {
+            // Try fallback base URL if network error or timeout occurred
+            if (!(ex instanceof TmdbException) || ex.getMessage().contains("connect") || ex.getMessage().contains("timed out")) {
+                try {
+                    return executeGet(fallbackBase, endpoint, queryParams);
+                } catch (Exception fallbackEx) {
+                    String safeMsg = fallbackEx.getMessage() != null ? fallbackEx.getMessage().replaceAll("api_key=[^&\\s]+", "api_key=***") : "Unknown network error";
+                    throw new TmdbException("Failed to connect to TMDB API across endpoints: " + safeMsg, fallbackEx);
+                }
+            }
+            String safeMsg = ex.getMessage() != null ? ex.getMessage().replaceAll("api_key=[^&\\s]+", "api_key=***") : "Unknown error";
+            throw (ex instanceof TmdbException) ? (TmdbException) ex : new TmdbException("TMDB request failed: " + safeMsg, ex);
+        }
+    }
+
+    private String executeGet(String baseUrl, String endpoint, String queryParams) {
+        TmdbConfig config = TmdbConfig.getInstance();
+        String urlString = baseUrl + endpoint;
         
         if (queryParams != null && !queryParams.isBlank()) {
             urlString += "?" + queryParams + "&api_key=" + config.getApiKey();
@@ -51,34 +75,50 @@ public class TmdbApiClient {
             urlString += "?api_key=" + config.getApiKey();
         }
 
-        try {
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(urlString))
-                    .timeout(Duration.ofSeconds(10))
-                    .header("Accept", "application/json")
-                    .GET()
-                    .build();
+        // Clean any unencoded illegal characters for java.net.URI (e.g. pipe '|' or spaces)
+        urlString = urlString.replace("|", "%7C").replace(" ", "%20");
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        int attempts = 0;
+        while (attempts < 2) {
+            attempts++;
+            try {
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(urlString))
+                        .timeout(Duration.ofSeconds(10))
+                        .header("Accept", "application/json")
+                        .GET()
+                        .build();
 
-            int statusCode = response.statusCode();
-            if (statusCode == 200) {
-                return response.body();
-            } else if (statusCode == 401) {
-                throw new TmdbException("TMDB API Error: Unauthorized (401). Please check your API token.");
-            } else if (statusCode == 404) {
-                throw new TmdbException("TMDB API Error: Resource not found (404).");
-            } else if (statusCode == 429) {
-                throw new TmdbException("TMDB API Error: Rate limit exceeded (429). Please try again later.");
-            } else {
-                throw new TmdbException("TMDB API Error: Unexpected status code " + statusCode + ".\nResponse: " + response.body());
+                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+
+                int statusCode = response.statusCode();
+                if (statusCode == 200) {
+                    return response.body();
+                } else if (statusCode == 401) {
+                    throw new TmdbException("TMDB API Error: Unauthorized (401). Please check your API token.");
+                } else if (statusCode == 404) {
+                    throw new TmdbException("TMDB API Error: Resource not found (404).");
+                } else if (statusCode == 429) {
+                    if (attempts < 2) {
+                        try { Thread.sleep(600); } catch (InterruptedException ignored) {}
+                        continue;
+                    }
+                    throw new TmdbException("TMDB API Error: Rate limit exceeded (429). Please try again later.");
+                } else {
+                    throw new TmdbException("TMDB API Error: Unexpected status code " + statusCode + ".");
+                }
+            } catch (TmdbException e) {
+                throw e;
+            } catch (Exception e) {
+                if (attempts < 2) {
+                    try { Thread.sleep(300); } catch (InterruptedException ignored) {}
+                    continue;
+                }
+                String safeMsg = e.getMessage() != null ? e.getMessage().replaceAll("api_key=[^&\\s]+", "api_key=***") : "Unknown network error";
+                throw new TmdbException("Failed to connect to TMDB API: " + safeMsg, e);
             }
-
-        } catch (TmdbException e) {
-            throw e; // rethrow custom exception
-        } catch (Exception e) {
-            throw new TmdbException("Failed to connect to TMDB API: " + e.getMessage(), e);
         }
+        throw new TmdbException("Failed to complete TMDB request after retries.");
     }
 
     /**

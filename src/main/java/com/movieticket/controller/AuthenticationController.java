@@ -36,9 +36,17 @@ public class AuthenticationController {
 
     public void startApplication() {
         SwingUtilities.invokeLater(() -> {
-            loginFrame = new LoginFrame();
-            initLoginListeners();
-            loginFrame.setVisible(true);
+            try {
+                loginFrame = new LoginFrame();
+                initLoginListeners();
+                loginFrame.setVisible(true);
+            } catch (Throwable t) {
+                try (java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.FileWriter("C:\\NSP\\MovieTicketManagementSystem\\crash.log", true))) {
+                    pw.println("Error in startApplication LoginFrame creation at " + java.time.LocalDateTime.now() + ":");
+                    t.printStackTrace(pw);
+                    pw.flush();
+                } catch (Exception ignored) {}
+            }
         });
     }
 

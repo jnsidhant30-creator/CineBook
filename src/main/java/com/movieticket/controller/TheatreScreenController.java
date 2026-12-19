@@ -1,7 +1,7 @@
 package com.movieticket.controller;
 
-import com.movieticket.dao.ScreenDAO;
-import com.movieticket.dao.TheatreDAO;
+import com.movieticket.service.ScreenService;
+import com.movieticket.service.TheatreService;
 import com.movieticket.model.Screen;
 import com.movieticket.model.Theatre;
 import com.movieticket.util.ThemeManager;
@@ -12,22 +12,26 @@ import javax.swing.table.DefaultTableModel;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Controller for TheatreScreenManagementView.
- * Handles CRUD for both Theatres (with city/contact/status) and Screens.
- * Phase 5 — Multi-Theatre & Screen Management.
+ * Handles CRUD for both Theatres and Screens.
+ * Refactored for Feature 6: Uses Services and SwingWorker for async execution.
  */
 public class TheatreScreenController {
 
-    private final TheatreDAO theatreDAO;
-    private final ScreenDAO screenDAO;
+    private final TheatreService theatreService;
+    private final ScreenService screenService;
     private TheatreScreenManagementView view;
     private Runnable onDataChanged;
+    
+    // In-memory cache for fast lookup
+    private List<Theatre> cachedTheatres;
 
-    public TheatreScreenController(TheatreDAO theatreDAO, ScreenDAO screenDAO) {
-        this.theatreDAO = theatreDAO;
-        this.screenDAO = screenDAO;
+    public TheatreScreenController(TheatreService theatreService, ScreenService screenService) {
+        this.theatreService = theatreService;
+        this.screenService = screenService;
     }
 
     public void setOnDataChanged(Runnable onDataChanged) {
@@ -71,60 +75,100 @@ public class TheatreScreenController {
     private void addTheatre() {
         Theatre t = buildTheatreFromForm();
         if (t == null) return;
-        int id = theatreDAO.addTheatre(t);
-        if (id > 0) {
-            ThemeManager.showInfo(null, "Theatre added successfully! (ID: " + id + ")", "Success");
-            clearTheatreForm();
-            refreshTheatresTable();
-            loadScreenTheatreCombo();
-            if (onDataChanged != null) onDataChanged.run();
-        } else {
-            ThemeManager.showError(null, "Failed to add theatre. Please check the fields.", "Error");
-        }
+        
+        view.getAddTheatreBtn().setEnabled(false);
+        new SwingWorker<Integer, Void>() {
+            @Override
+            protected Integer doInBackground() throws Exception {
+                return theatreService.addTheatre(t);
+            }
+            @Override
+            protected void done() {
+                try {
+                    int id = get();
+                    ThemeManager.showInfo(view, "Theatre added successfully! (ID: " + id + ")", "Success");
+                    clearTheatreForm();
+                    refreshTheatresTable();
+                    loadScreenTheatreCombo();
+                    if (onDataChanged != null) onDataChanged.run();
+                } catch (Exception ex) {
+                    ThemeManager.showError(view, "Failed to add theatre: " + ex.getMessage(), "Error");
+                } finally {
+                    view.getAddTheatreBtn().setEnabled(true);
+                }
+            }
+        }.execute();
     }
 
     private void updateTheatre() {
         String idStr = view.getTheatreIdField().getText().trim();
         if (idStr.isEmpty()) {
-            ThemeManager.showWarning(null, "Please select a theatre from the table to update.", "No Selection");
+            ThemeManager.showWarning(view, "Please select a theatre from the table to update.", "No Selection");
             return;
         }
         Theatre t = buildTheatreFromForm();
         if (t == null) return;
         t.setTheatreId(Integer.parseInt(idStr));
-        if (theatreDAO.updateTheatre(t)) {
-            ThemeManager.showInfo(null, "Theatre updated successfully.", "Success");
-            clearTheatreForm();
-            refreshTheatresTable();
-            if (onDataChanged != null) onDataChanged.run();
-        } else {
-            ThemeManager.showError(null, "Failed to update theatre.", "Error");
-        }
+        
+        view.getUpdateTheatreBtn().setEnabled(false);
+        new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                theatreService.updateTheatre(t);
+                return null;
+            }
+            @Override
+            protected void done() {
+                try {
+                    get();
+                    ThemeManager.showInfo(view, "Theatre updated successfully.", "Success");
+                    clearTheatreForm();
+                    refreshTheatresTable();
+                    loadScreenTheatreCombo();
+                    if (onDataChanged != null) onDataChanged.run();
+                } catch (Exception ex) {
+                    ThemeManager.showError(view, "Failed to update theatre: " + ex.getMessage(), "Error");
+                } finally {
+                    view.getUpdateTheatreBtn().setEnabled(true);
+                }
+            }
+        }.execute();
     }
 
     private void deleteTheatre() {
         String idStr = view.getTheatreIdField().getText().trim();
         if (idStr.isEmpty()) {
-            ThemeManager.showWarning(null, "Please select a theatre to delete.", "No Selection");
+            ThemeManager.showWarning(view, "Please select a theatre to delete.", "No Selection");
             return;
         }
         int id = Integer.parseInt(idStr);
-        if (theatreDAO.hasAssociatedRecords(id)) {
-            ThemeManager.showError(null, "Cannot delete — this theatre has associated shows, seats, or bookings.", "Cannot Delete");
-            return;
-        }
-        int confirm = JOptionPane.showConfirmDialog(null,
-                "Delete Theatre #" + id + "? This cannot be undone.", "Confirm Delete", JOptionPane.YES_NO_OPTION);
+        
+        int confirm = JOptionPane.showConfirmDialog(view,
+                "Delete Theatre #" + id + "?", "Confirm Delete", JOptionPane.YES_NO_OPTION);
         if (confirm == JOptionPane.YES_OPTION) {
-            if (theatreDAO.deleteTheatre(id)) {
-                ThemeManager.showInfo(null, "Theatre deleted.", "Deleted");
-                clearTheatreForm();
-                refreshTheatresTable();
-                loadScreenTheatreCombo();
-                if (onDataChanged != null) onDataChanged.run();
-            } else {
-                ThemeManager.showError(null, "Failed to delete theatre.", "Error");
-            }
+            view.getDeleteTheatreBtn().setEnabled(false);
+            new SwingWorker<Void, Void>() {
+                @Override
+                protected Void doInBackground() throws Exception {
+                    theatreService.deleteTheatre(id);
+                    return null;
+                }
+                @Override
+                protected void done() {
+                    try {
+                        get();
+                        ThemeManager.showInfo(view, "Theatre deleted.", "Deleted");
+                        clearTheatreForm();
+                        refreshTheatresTable();
+                        loadScreenTheatreCombo();
+                        if (onDataChanged != null) onDataChanged.run();
+                    } catch (Exception ex) {
+                        ThemeManager.showError(view, "Failed to delete theatre: " + ex.getMessage(), "Error");
+                    } finally {
+                        view.getDeleteTheatreBtn().setEnabled(true);
+                    }
+                }
+            }.execute();
         }
     }
 
@@ -136,16 +180,16 @@ public class TheatreScreenController {
         String capacityStr = view.getTheatreCapacityField().getText().trim();
         String status = (String) view.getTheatreStatusCombo().getSelectedItem();
 
-        if (name.isEmpty()) { ThemeManager.showWarning(null, "Theatre Name is required.", "Validation"); return null; }
-        if (location.isEmpty()) { ThemeManager.showWarning(null, "Location is required.", "Validation"); return null; }
-        if (city.isEmpty()) { ThemeManager.showWarning(null, "City is required.", "Validation"); return null; }
+        if (name.isEmpty()) { ThemeManager.showWarning(view, "Theatre Name is required.", "Validation"); return null; }
+        if (location.isEmpty()) { ThemeManager.showWarning(view, "Location is required.", "Validation"); return null; }
+        if (city.isEmpty()) { ThemeManager.showWarning(view, "City is required.", "Validation"); return null; }
 
         int capacity = 100;
         try {
             if (!capacityStr.isEmpty()) capacity = Integer.parseInt(capacityStr);
             if (capacity <= 0) throw new NumberFormatException();
         } catch (NumberFormatException e) {
-            ThemeManager.showWarning(null, "Total Seats must be a positive number.", "Validation");
+            ThemeManager.showWarning(view, "Total Seats must be a positive number.", "Validation");
             return null;
         }
 
@@ -184,35 +228,64 @@ public class TheatreScreenController {
     }
 
     public void refreshTheatresTable() {
-        DefaultTableModel m = view.getTheatresTableModel();
-        m.setRowCount(0);
-        for (Theatre t : theatreDAO.getAllTheatres()) {
-            m.addRow(new Object[]{
-                t.getTheatreId(),
-                t.getTheatreName(),
-                t.getLocation(),
-                t.getCity() != null ? t.getCity() : "",
-                t.getContactNumber() != null ? t.getContactNumber() : "",
-                t.getTotalSeats(),
-                t.getNumScreens(),
-                t.getStatus() != null ? t.getStatus() : "ACTIVE"
-            });
-        }
+        new SwingWorker<List<Theatre>, Void>() {
+            @Override
+            protected List<Theatre> doInBackground() throws Exception {
+                cachedTheatres = theatreService.getAllTheatres();
+                return cachedTheatres;
+            }
+            @Override
+            protected void done() {
+                try {
+                    List<Theatre> theatres = get();
+                    DefaultTableModel m = view.getTheatresTableModel();
+                    m.setRowCount(0);
+                    for (Theatre t : theatres) {
+                        m.addRow(new Object[]{
+                            t.getTheatreId(),
+                            t.getTheatreName(),
+                            t.getLocation(),
+                            t.getCity() != null ? t.getCity() : "",
+                            t.getContactNumber() != null ? t.getContactNumber() : "",
+                            t.getTotalSeats(),
+                            t.getNumScreens(),
+                            t.getStatus() != null ? t.getStatus() : "ACTIVE"
+                        });
+                    }
+                } catch (Exception ex) {
+                    ThemeManager.showError(view, "Failed to load theatres.", "Error");
+                }
+            }
+        }.execute();
     }
 
     private void searchTheatres() {
         String keyword = view.getTheatreSearchField().getText().trim();
-        DefaultTableModel m = view.getTheatresTableModel();
-        m.setRowCount(0);
-        for (Theatre t : theatreDAO.searchTheatres(keyword)) {
-            m.addRow(new Object[]{
-                t.getTheatreId(), t.getTheatreName(), t.getLocation(),
-                t.getCity() != null ? t.getCity() : "",
-                t.getContactNumber() != null ? t.getContactNumber() : "",
-                t.getTotalSeats(), t.getNumScreens(),
-                t.getStatus() != null ? t.getStatus() : "ACTIVE"
-            });
-        }
+        new SwingWorker<List<Theatre>, Void>() {
+            @Override
+            protected List<Theatre> doInBackground() throws Exception {
+                return theatreService.searchTheatres(keyword);
+            }
+            @Override
+            protected void done() {
+                try {
+                    List<Theatre> theatres = get();
+                    DefaultTableModel m = view.getTheatresTableModel();
+                    m.setRowCount(0);
+                    for (Theatre t : theatres) {
+                        m.addRow(new Object[]{
+                            t.getTheatreId(), t.getTheatreName(), t.getLocation(),
+                            t.getCity() != null ? t.getCity() : "",
+                            t.getContactNumber() != null ? t.getContactNumber() : "",
+                            t.getTotalSeats(), t.getNumScreens(),
+                            t.getStatus() != null ? t.getStatus() : "ACTIVE"
+                        });
+                    }
+                } catch (Exception ex) {
+                    ThemeManager.showError(view, "Failed to search theatres.", "Error");
+                }
+            }
+        }.execute();
     }
 
     // ─── Screen Tab ──────────────────────────────────────────────────────────
@@ -234,82 +307,133 @@ public class TheatreScreenController {
     }
 
     private void loadScreenTheatreCombo() {
-        JComboBox<String> combo = view.getScreenTheatreCombo();
-        combo.removeAllItems();
-        combo.addItem("— Select Theatre —");
-        for (Theatre t : theatreDAO.getAllTheatres()) {
-            combo.addItem(t.getTheatreId() + " - " + t.getTheatreName());
-        }
+        new SwingWorker<List<Theatre>, Void>() {
+            @Override
+            protected List<Theatre> doInBackground() throws Exception {
+                return theatreService.getAllTheatres();
+            }
+            @Override
+            protected void done() {
+                try {
+                    List<Theatre> theatres = get();
+                    JComboBox<String> combo = view.getScreenTheatreCombo();
+                    combo.removeAllItems();
+                    combo.addItem("— Select Theatre —");
+                    for (Theatre t : theatres) {
+                        combo.addItem(t.getTheatreId() + " - " + t.getTheatreName());
+                    }
+                } catch (Exception ignored) {}
+            }
+        }.execute();
     }
 
     private void addScreen() {
         Screen s = buildScreenFromForm();
         if (s == null) return;
-        int id = screenDAO.addScreen(s);
-        if (id > 0) {
-            ThemeManager.showInfo(null, "Screen added successfully! (ID: " + id + ")", "Success");
-            clearScreenForm();
-            refreshScreensTable();
-            if (onDataChanged != null) onDataChanged.run();
-        } else {
-            ThemeManager.showError(null, "Failed to add screen.", "Error");
-        }
+        
+        view.getAddScreenBtn().setEnabled(false);
+        new SwingWorker<Integer, Void>() {
+            @Override
+            protected Integer doInBackground() throws Exception {
+                return screenService.addScreen(s);
+            }
+            @Override
+            protected void done() {
+                try {
+                    int id = get();
+                    ThemeManager.showInfo(view, "Screen and initial seats generated successfully! (ID: " + id + ")", "Success");
+                    clearScreenForm();
+                    refreshScreensTable();
+                    if (onDataChanged != null) onDataChanged.run();
+                } catch (Exception ex) {
+                    ThemeManager.showError(view, "Failed to add screen: " + ex.getMessage(), "Error");
+                } finally {
+                    view.getAddScreenBtn().setEnabled(true);
+                }
+            }
+        }.execute();
     }
 
     private void updateScreen() {
         String idStr = view.getScreenIdField().getText().trim();
         if (idStr.isEmpty()) {
-            ThemeManager.showWarning(null, "Please select a screen from the table to update.", "No Selection");
+            ThemeManager.showWarning(view, "Please select a screen from the table to update.", "No Selection");
             return;
         }
         Screen s = buildScreenFromForm();
         if (s == null) return;
         s.setScreenId(Integer.parseInt(idStr));
-        if (screenDAO.updateScreen(s)) {
-            ThemeManager.showInfo(null, "Screen updated successfully.", "Success");
-            clearScreenForm();
-            refreshScreensTable();
-            if (onDataChanged != null) onDataChanged.run();
-        } else {
-            ThemeManager.showError(null, "Failed to update screen.", "Error");
-        }
+        
+        view.getUpdateScreenBtn().setEnabled(false);
+        new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                screenService.updateScreen(s);
+                return null;
+            }
+            @Override
+            protected void done() {
+                try {
+                    get();
+                    ThemeManager.showInfo(view, "Screen updated successfully.", "Success");
+                    clearScreenForm();
+                    refreshScreensTable();
+                    if (onDataChanged != null) onDataChanged.run();
+                } catch (Exception ex) {
+                    ThemeManager.showError(view, "Failed to update screen: " + ex.getMessage(), "Error");
+                } finally {
+                    view.getUpdateScreenBtn().setEnabled(true);
+                }
+            }
+        }.execute();
     }
 
     private void deleteScreen() {
         String idStr = view.getScreenIdField().getText().trim();
         if (idStr.isEmpty()) {
-            ThemeManager.showWarning(null, "Please select a screen to delete.", "No Selection");
+            ThemeManager.showWarning(view, "Please select a screen to delete.", "No Selection");
             return;
         }
         int id = Integer.parseInt(idStr);
-        if (screenDAO.hasAssociatedShows(id)) {
-            ThemeManager.showError(null, "Cannot delete — this screen has associated shows.", "Cannot Delete");
-            return;
-        }
-        int confirm = JOptionPane.showConfirmDialog(null,
+        
+        int confirm = JOptionPane.showConfirmDialog(view,
                 "Delete Screen #" + id + "?", "Confirm Delete", JOptionPane.YES_NO_OPTION);
         if (confirm == JOptionPane.YES_OPTION) {
-            if (screenDAO.deleteScreen(id)) {
-                ThemeManager.showInfo(null, "Screen deleted.", "Deleted");
-                clearScreenForm();
-                refreshScreensTable();
-                if (onDataChanged != null) onDataChanged.run();
-            } else {
-                ThemeManager.showError(null, "Failed to delete screen.", "Error");
-            }
+            view.getDeleteScreenBtn().setEnabled(false);
+            new SwingWorker<Void, Void>() {
+                @Override
+                protected Void doInBackground() throws Exception {
+                    screenService.deleteScreen(id);
+                    return null;
+                }
+                @Override
+                protected void done() {
+                    try {
+                        get();
+                        ThemeManager.showInfo(view, "Screen deleted.", "Deleted");
+                        clearScreenForm();
+                        refreshScreensTable();
+                        if (onDataChanged != null) onDataChanged.run();
+                    } catch (Exception ex) {
+                        ThemeManager.showError(view, "Failed to delete screen: " + ex.getMessage(), "Error");
+                    } finally {
+                        view.getDeleteScreenBtn().setEnabled(true);
+                    }
+                }
+            }.execute();
         }
     }
 
     private Screen buildScreenFromForm() {
         String theatreStr = (String) view.getScreenTheatreCombo().getSelectedItem();
         if (theatreStr == null || theatreStr.startsWith("—")) {
-            ThemeManager.showWarning(null, "Please select a theatre for this screen.", "Validation");
+            ThemeManager.showWarning(view, "Please select a theatre for this screen.", "Validation");
             return null;
         }
         int theatreId = Integer.parseInt(theatreStr.split(" - ")[0].trim());
 
         String name = view.getScreenNameField().getText().trim();
-        if (name.isEmpty()) { ThemeManager.showWarning(null, "Screen Name is required.", "Validation"); return null; }
+        if (name.isEmpty()) { ThemeManager.showWarning(view, "Screen Name is required.", "Validation"); return null; }
 
         String type = (String) view.getScreenTypeCombo().getSelectedItem();
         String capStr = view.getScreenCapacityField().getText().trim();
@@ -320,7 +444,7 @@ public class TheatreScreenController {
             if (!capStr.isEmpty()) capacity = Integer.parseInt(capStr);
             if (capacity <= 0) throw new NumberFormatException();
         } catch (NumberFormatException e) {
-            ThemeManager.showWarning(null, "Capacity must be a positive number.", "Validation");
+            ThemeManager.showWarning(view, "Capacity must be a positive number.", "Validation");
             return null;
         }
 
@@ -335,7 +459,7 @@ public class TheatreScreenController {
         view.getScreenCapacityField().setText(m.getValueAt(row, 4).toString());
         Object status = m.getValueAt(row, 5);
         if (status != null) view.getScreenStatusCombo().setSelectedItem(status.toString());
-        // Theatre combo
+        
         String theatreName = m.getValueAt(row, 1).toString();
         for (int i = 0; i < view.getScreenTheatreCombo().getItemCount(); i++) {
             String item = view.getScreenTheatreCombo().getItemAt(i);
@@ -356,23 +480,43 @@ public class TheatreScreenController {
     }
 
     public void refreshScreensTable() {
-        DefaultTableModel m = view.getScreensTableModel();
-        m.setRowCount(0);
-        for (Screen sc : screenDAO.getAllScreens()) {
-            // Resolve theatre name
-            String theatreName = "Theatre #" + sc.getTheatreId();
-            try {
-                var opt = theatreDAO.getTheatreById(sc.getTheatreId());
-                if (opt.isPresent()) theatreName = opt.get().getTheatreName();
-            } catch (Exception ignored) {}
-            m.addRow(new Object[]{
-                sc.getScreenId(),
-                theatreName,
-                sc.getScreenName(),
-                sc.getScreenType(),
-                sc.getCapacity(),
-                sc.getStatus()
-            });
-        }
+        new SwingWorker<List<Screen>, Void>() {
+            @Override
+            protected List<Screen> doInBackground() throws Exception {
+                if (cachedTheatres == null) {
+                    cachedTheatres = theatreService.getAllTheatres();
+                }
+                return screenService.getAllScreens();
+            }
+            @Override
+            protected void done() {
+                try {
+                    List<Screen> screens = get();
+                    DefaultTableModel m = view.getScreensTableModel();
+                    m.setRowCount(0);
+                    for (Screen sc : screens) {
+                        String theatreName = "Theatre #" + sc.getTheatreId();
+                        if (cachedTheatres != null) {
+                            for (Theatre t : cachedTheatres) {
+                                if (t.getTheatreId() == sc.getTheatreId()) {
+                                    theatreName = t.getTheatreName();
+                                    break;
+                                }
+                            }
+                        }
+                        m.addRow(new Object[]{
+                            sc.getScreenId(),
+                            theatreName,
+                            sc.getScreenName(),
+                            sc.getScreenType(),
+                            sc.getCapacity(),
+                            sc.getStatus()
+                        });
+                    }
+                } catch (Exception ex) {
+                    ThemeManager.showError(view, "Failed to load screens.", "Error");
+                }
+            }
+        }.execute();
     }
 }

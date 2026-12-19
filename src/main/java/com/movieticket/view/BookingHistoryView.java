@@ -157,7 +157,7 @@ public class BookingHistoryView extends JPanel {
     
     public void addBookingCard(String bookingId, String bookingDate, String movie, String theatre, 
                                String screen, String showDate, String showTime, String seats, 
-                               int tickets, String total, String status, String paymentMethod, String txnId) {
+                               int tickets, String total, String status, String paymentMethod, String txnId, com.movieticket.model.Refund refund) {
         
         GlassCardPanel card = new GlassCardPanel(new BorderLayout(20, 10));
         
@@ -174,7 +174,7 @@ public class BookingHistoryView extends JPanel {
         ));
         
         // Info Layout
-        JPanel leftInfo = new JPanel(new GridLayout(3, 1, 0, 4));
+        JPanel leftInfo = new JPanel(new GridLayout(refund != null ? 4 : 3, 1, 0, 4));
         leftInfo.setOpaque(false);
         
         JLabel movieLbl = new JLabel(movie);
@@ -192,9 +192,16 @@ public class BookingHistoryView extends JPanel {
         leftInfo.add(movieLbl);
         leftInfo.add(detailsLbl);
         leftInfo.add(seatsLbl);
+
+        if (refund != null) {
+            JLabel refundLbl = new JLabel("Refund Status: " + refund.getStatus() + " (Ref: " + refund.getRefundReference() + ")");
+            refundLbl.setFont(ThemeManager.getFont(Font.PLAIN, 14));
+            refundLbl.setForeground(CineBookTheme.SUCCESS_COLOR);
+            leftInfo.add(refundLbl);
+        }
         
         // Right Side Layout
-        JPanel rightInfo = new JPanel(new GridLayout(3, 1, 0, 4));
+        JPanel rightInfo = new JPanel(new GridLayout(refund != null ? 4 : 3, 1, 0, 4));
         rightInfo.setOpaque(false);
         
         JLabel idLbl = new JLabel("Booking " + bookingId, SwingConstants.RIGHT);
@@ -212,6 +219,13 @@ public class BookingHistoryView extends JPanel {
         rightInfo.add(idLbl);
         rightInfo.add(amountLbl);
         rightInfo.add(statusLbl);
+
+        if (refund != null) {
+            JLabel refundAmtLbl = new JLabel("Refunded: ₹" + refund.getRefundAmount(), SwingConstants.RIGHT);
+            refundAmtLbl.setFont(ThemeManager.getFont(Font.BOLD, 14));
+            refundAmtLbl.setForeground(CineBookTheme.SUCCESS_COLOR);
+            rightInfo.add(refundAmtLbl);
+        }
         
         card.add(leftInfo, BorderLayout.CENTER);
         card.add(rightInfo, BorderLayout.EAST);

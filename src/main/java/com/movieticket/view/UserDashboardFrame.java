@@ -30,6 +30,7 @@ public class UserDashboardFrame extends JFrame {
     private JButton btnMyBookings;
     private JButton btnWatchlist;
     private JButton btnRecommendations;
+    private JButton btnAssistant;
     private JButton btnCinePoints;
     private JButton btnProfile;
     private JButton btnNotifications;
@@ -42,6 +43,7 @@ public class UserDashboardFrame extends JFrame {
     private JButton notificationBellButton;
     private JLabel notificationBadgeLabel;
     private JTextField headerSearchField;
+    private JButton btnAiSearch;
 
     // Sub-Views
     private MovieListView movieListView;
@@ -53,6 +55,7 @@ public class UserDashboardFrame extends JFrame {
     private BookingHistoryView bookingHistoryView;
     private WatchlistView watchlistView;
     private RecommendationView recommendationView;
+    private MovieAssistantView movieAssistantView;
     private CinePointsWalletView cinePointsWalletView;
     private com.movieticket.view.components.UserActivityCard userActivityCard;
 
@@ -104,13 +107,21 @@ public class UserDashboardFrame extends JFrame {
         headerPanel.add(titleBox, BorderLayout.WEST);
         
         // Add Header Search Box
-        JPanel centerHeaderPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 5));
+        JPanel centerHeaderPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 5, 5));
         centerHeaderPanel.setOpaque(false);
         headerSearchField = new JTextField();
         ThemeManager.styleTextField(headerSearchField);
         headerSearchField.setPreferredSize(new Dimension(300, 38));
-        headerSearchField.putClientProperty("JTextField.placeholderText", "Search...");
+        headerSearchField.putClientProperty("JTextField.placeholderText", "Search movies naturally (e.g. Action under 2hrs)...");
+        
+        btnAiSearch = new JButton("AI Search");
+        ThemeManager.stylePrimaryButton(btnAiSearch);
+        btnAiSearch.setPreferredSize(new Dimension(110, 38));
+        btnAiSearch.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        btnAiSearch.setIcon(FontIcon.of(FontAwesomeSolid.MAGIC, 14, Color.WHITE));
+        
         centerHeaderPanel.add(headerSearchField);
+        centerHeaderPanel.add(btnAiSearch);
         headerPanel.add(centerHeaderPanel, BorderLayout.CENTER);
 
         // Profile & Notification Section (Right Side)
@@ -178,6 +189,7 @@ public class UserDashboardFrame extends JFrame {
         // Navigation Sidebar Buttons
         btnBrowseMovies = createSidebarButton("Browse", "Browse Movies", FontAwesomeSolid.FILM);
         btnRecommendations = createSidebarButton("Recommended", "Recommendations", FontAwesomeSolid.STAR);
+        btnAssistant    = createSidebarButton("AI Assistant", "AI Assistant", FontAwesomeSolid.ROBOT);
         btnMyBookings   = createSidebarButton("Bookings", "My Bookings", FontAwesomeSolid.TICKET_ALT);
         btnWatchlist    = createSidebarButton("Watchlist", "My Watchlist", FontAwesomeSolid.HEART);
         btnCinePoints   = createSidebarButton("CinePoints", "CinePoints", FontAwesomeSolid.GIFT);
@@ -192,6 +204,7 @@ public class UserDashboardFrame extends JFrame {
         sidebarPanel.add(Box.createRigidArea(new Dimension(0, 15)));
         sidebarPanel.add(btnBrowseMovies);
         sidebarPanel.add(btnRecommendations);
+        sidebarPanel.add(btnAssistant);
         sidebarPanel.add(btnMyBookings);
         sidebarPanel.add(btnWatchlist);
         sidebarPanel.add(btnCinePoints);
@@ -236,6 +249,7 @@ public class UserDashboardFrame extends JFrame {
         bookingHistoryView = new BookingHistoryView();
         watchlistView = new WatchlistView();
         recommendationView = new RecommendationView(this);
+        movieAssistantView = new MovieAssistantView();
         cinePointsWalletView = new CinePointsWalletView();
 
         // 4. Main Content Area with PanelTransitionManager
@@ -250,6 +264,7 @@ public class UserDashboardFrame extends JFrame {
         transitionManager.addPanel(bookingHistoryView, "My Bookings");
         transitionManager.addPanel(watchlistView, "My Watchlist");
         transitionManager.addPanel(recommendationView, "Recommendations");
+        transitionManager.addPanel(movieAssistantView, "AI Assistant");
         transitionManager.addPanel(cinePointsWalletView, "CinePoints");
 
         add(transitionManager, BorderLayout.CENTER);
@@ -351,12 +366,14 @@ public class UserDashboardFrame extends JFrame {
     public BookingHistoryView getBookingHistoryView() { return bookingHistoryView; }
     public WatchlistView getWatchlistView() { return watchlistView; }
     public RecommendationView getRecommendationView() { return recommendationView; }
+    public MovieAssistantView getMovieAssistantView() { return movieAssistantView; }
     public CinePointsWalletView getCinePointsWalletView() { return cinePointsWalletView; }
     public com.movieticket.view.components.UserActivityCard getUserActivityCard() { return userActivityCard; }
     public CardLayout getCardLayout() { return transitionManager.getCardLayout(); }
     public JPanel getMainContentPanel() { return transitionManager; }
 
     public JTextField getHeaderSearchField() { return headerSearchField; }
+    public JButton getBtnAiSearch() { return btnAiSearch; }
     public JButton getNotificationBellButton() { return notificationBellButton; }
     
     public void setUnreadNotificationCount(int count) {
@@ -373,10 +390,12 @@ public class UserDashboardFrame extends JFrame {
     // Action Listeners
     public void setBrowseMoviesAction(ActionListener listener) { btnBrowseMovies.addActionListener(listener); }
     public void setRecommendationsAction(ActionListener listener) { btnRecommendations.addActionListener(listener); }
+    public void setAssistantAction(ActionListener listener) { btnAssistant.addActionListener(listener); }
     public void setMyBookingsAction(ActionListener listener) { btnMyBookings.addActionListener(listener); }
     public void setWatchlistAction(ActionListener listener) { btnWatchlist.addActionListener(listener); }
     public void setCinePointsAction(ActionListener listener) { btnCinePoints.addActionListener(listener); }
     public void setProfileAction(ActionListener listener) { btnProfile.addActionListener(listener); }
     public void setNotificationsAction(ActionListener listener) { btnNotifications.addActionListener(listener); }
     public void setLogoutAction(ActionListener listener) { btnLogout.addActionListener(listener); }
+    public void setAiSearchAction(ActionListener listener) { btnAiSearch.addActionListener(listener); }
 }

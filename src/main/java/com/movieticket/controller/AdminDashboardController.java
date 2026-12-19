@@ -41,7 +41,6 @@ public class AdminDashboardController {
     private final ReportDAO reportDAO;
     private final UpcomingMovieDAO upcomingMovieDAO;
     private final NotificationDAO notificationDAO;
-    private final AnalyticsDAO analyticsDAO;
     private final com.movieticket.util.PaymentService paymentService;
     private final ScreenDAO screenDAO;
     private final com.movieticket.dao.CinePointsDAO cinePointsDAO;
@@ -57,6 +56,7 @@ public class AdminDashboardController {
     private TheatreScreenController theatreScreenController; // Phase 5
     private AdminReviewController adminReviewController; // Phase 7
     private AdminCouponController adminCouponController;
+    private com.movieticket.service.AdminAnalyticsService adminAnalyticsService;
 
     public AdminDashboardController(AdminDashboardFrame view) {
         this.view = view;
@@ -83,7 +83,6 @@ public class AdminDashboardController {
         this.reportDAO = new ReportDAO();
         this.upcomingMovieDAO = new UpcomingMovieDAO();
         this.notificationDAO = new NotificationDAO();
-        this.analyticsDAO = new AnalyticsDAO();
         this.paymentService = new com.movieticket.util.PaymentService();
         this.screenDAO = new ScreenDAO();
         this.cinePointsDAO = new com.movieticket.dao.CinePointsDAO();
@@ -102,10 +101,12 @@ public class AdminDashboardController {
         }
 
         // Phase 5: TheatreScreenController
-        this.theatreScreenController = new TheatreScreenController(theatreDAO, screenDAO);
+        this.theatreScreenController = new TheatreScreenController(new com.movieticket.service.TheatreService(theatreDAO), new com.movieticket.service.ScreenService(screenDAO, new com.movieticket.dao.SeatDAO()));
         
         // Phase 7
         this.adminReviewController = new AdminReviewController(view);
+        
+        this.adminAnalyticsService = new com.movieticket.service.AdminAnalyticsService();
         
         // Coupon Management
         if (view.getAdminCouponManagementView() != null) {
@@ -139,7 +140,7 @@ public class AdminDashboardController {
         }
         
         this.movieMonitoringService = new MovieMonitoringService(
-            new SimulatedDiscoveryProvider(),
+            com.movieticket.util.TmdbConfig.isConfigured() ? new com.movieticket.util.discovery.TmdbMovieDiscoveryProvider() : new SimulatedDiscoveryProvider(),
             upcomingMovieDAO,
             movieDAO,
             userDAO,
@@ -723,28 +724,35 @@ public class AdminDashboardController {
         SwingWorker<Void, Void> worker = new SwingWorker<>() {
             private BigDecimal totalRevenue, todayRevenue, monthRevenue;
             private int totalBookings, todayBookings, ticketsSold;
-            private Map<String, Integer> dailyCounts, topMovies, seatTypes;
+            private Map<String, Integer> dailyCounts, topMovies;
             private Map<String, BigDecimal> theatreRevenue;
             private Map<String, Double> theatreOccupancy;
             private Map<String, Double> topRatedMovies;
             private java.util.List<String> topPreferredGenres;
+            
+            private Map<String, com.movieticket.dao.AdminAnalyticsDAO.MovieDemand> movieDemand;
+            private Map<String, com.movieticket.dao.AdminAnalyticsDAO.TheatreDemand> theatreDemand;
+            private Map<String, BigDecimal> revenueSummary;
 
             @Override
             protected Void doInBackground() {
                 try {
-                    totalRevenue  = analyticsDAO.getTotalRevenue();
-                    todayRevenue  = analyticsDAO.getRevenueToday();
-                    monthRevenue  = analyticsDAO.getRevenueThisMonth();
-                    totalBookings = analyticsDAO.getTotalConfirmedBookings();
-                    todayBookings = analyticsDAO.getBookingsToday();
-                    ticketsSold   = analyticsDAO.getTotalTicketsSold();
-                    dailyCounts   = analyticsDAO.getDailyBookingCounts(finalDays);
-                    topMovies     = analyticsDAO.getTopMoviesByTickets(8);
-                    theatreRevenue  = analyticsDAO.getTheatreRevenue();
-                    theatreOccupancy = analyticsDAO.getTheatreOccupancy();
-                    seatTypes     = analyticsDAO.getBookingsBySeatType();
-                    topRatedMovies = analyticsDAO.getTopRatedMovies(8);
+                    totalRevenue  = adminAnalyticsService.getTotalRevenue();
+                    todayRevenue  = adminAnalyticsService.getRevenueToday();
+                    monthRevenue  = adminAnalyticsService.getRevenueThisMonth();
+                    totalBookings = adminAnalyticsService.getTotalConfirmedBookings();
+                    todayBookings = adminAnalyticsService.getBookingsToday();
+                    ticketsSold   = adminAnalyticsService.getTotalTicketsSold();
+                    dailyCounts   = adminAnalyticsService.getDailyBookingCounts(finalDays);
+                    topMovies     = adminAnalyticsService.getTopMoviesByTickets(8);
+                    theatreRevenue  = adminAnalyticsService.getTheatreRevenue();
+                    theatreOccupancy = adminAnalyticsService.getTheatreOccupancy();
+                    topRatedMovies = adminAnalyticsService.getTopRatedMovies(8);
                     topPreferredGenres = new com.movieticket.dao.RecommendationDAO().getTopPreferredGenres();
+                    
+                    movieDemand = adminAnalyticsService.getMovieDemand(finalDays);
+                    theatreDemand = adminAnalyticsService.getTheatreDemand(finalDays);
+                    revenueSummary = adminAnalyticsService.getRevenueSummary(finalDays);
                 } catch (Exception e) {
                     System.err.println("[Analytics] Error loading: " + e.getMessage());
                 }
@@ -757,14 +765,18 @@ public class AdminDashboardController {
                 analyticsView.updateDailyChart(dailyCounts);
                 analyticsView.updateTopMovies(topMovies);
                 analyticsView.updateTheatreRevenue(theatreRevenue, theatreOccupancy);
-                analyticsView.updateSeatTypeBreakdown(seatTypes);
                 if (topRatedMovies != null) {
                     analyticsView.updateTopRatedMovies(topRatedMovies);
                 }
                 if (topPreferredGenres != null) {
                     analyticsView.updateTopGenres(topPreferredGenres);
                 }
-                String now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm:ss"));
+                
+                if (movieDemand != null) analyticsView.updateMovieDemand(movieDemand);
+                if (theatreDemand != null) analyticsView.updateTheatreDemand(theatreDemand);
+                if (revenueSummary != null) analyticsView.updateRevenueSummary(revenueSummary);
+                
+                String now = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm:ss"));
                 analyticsView.setLastUpdated("Last updated: " + now);
                 analyticsView.setStatus("Analytics loaded successfully.");
             }

@@ -30,6 +30,7 @@ public class PaymentSimulationView extends JPanel {
     private JButton removeCouponButton;
     private JLabel couponDiscountLabel;
     private JLabel couponMessageLabel;
+    private JPanel suggestedCouponsPanel;
     
     private JLabel totalAmountLabel;
 
@@ -171,6 +172,13 @@ public class PaymentSimulationView extends JPanel {
         couponMessageLabel = new JLabel(" ");
         couponMessageLabel.setFont(ThemeManager.getFont(Font.PLAIN, 14));
         summaryCard.add(couponMessageLabel, gbc);
+
+        // Suggested Coupons Panel
+        gbc.gridy = row++; gbc.gridx = 0; gbc.gridwidth = 2;
+        suggestedCouponsPanel = new JPanel();
+        suggestedCouponsPanel.setLayout(new BoxLayout(suggestedCouponsPanel, BoxLayout.Y_AXIS));
+        suggestedCouponsPanel.setOpaque(false);
+        summaryCard.add(suggestedCouponsPanel, gbc);
 
         gbc.gridwidth = 1;
         gbc.gridy = row; gbc.gridx = 0; summaryCard.add(createLabel("Coupon Discount"), gbc);
@@ -493,4 +501,5 @@ public class PaymentSimulationView extends JPanel {
     public JButton getRemoveCouponButton() { return removeCouponButton; }
     public JLabel getCouponDiscountLabel() { return couponDiscountLabel; }
     public JLabel getCouponMessageLabel() { return couponMessageLabel; }
+    public JPanel getSuggestedCouponsPanel() { return suggestedCouponsPanel; }
 }

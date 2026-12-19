@@ -108,17 +108,19 @@ public class MovieDAO {
             params.add("%" + keyword.trim() + "%");
         }
 
-        if (genre != null && !genre.isEmpty() && !"ALL".equalsIgnoreCase(genre)) {
-            sql.append(" AND UPPER(genre) = UPPER(?)");
-            params.add(genre.trim());
+        if (genre != null && !genre.trim().isEmpty() && !genre.trim().toUpperCase().startsWith("ALL") && !"GENRE".equalsIgnoreCase(genre.trim())) {
+            sql.append(" AND UPPER(genre) LIKE ?");
+            params.add("%" + genre.trim().toUpperCase() + "%");
         }
 
-        if (language != null && !language.isEmpty() && !"ALL".equalsIgnoreCase(language)) {
-            sql.append(" AND UPPER(language) = UPPER(?)");
+        if (language != null && !language.trim().isEmpty() && !language.trim().toUpperCase().startsWith("ALL") && !"LANGUAGE".equalsIgnoreCase(language.trim())) {
+            String code = getLanguageCode(language.trim());
+            sql.append(" AND (UPPER(language) = UPPER(?) OR UPPER(language) = UPPER(?))");
             params.add(language.trim());
+            params.add(code != null ? code : language.trim());
         }
 
-        sql.append(" ORDER BY movie_id ASC");
+        sql.append(" ORDER BY release_date DESC, tmdb_popularity DESC, movie_id DESC");
 
         List<Movie> movies = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
@@ -135,6 +137,76 @@ public class MovieDAO {
             }
         } catch (SQLException e) {
             System.err.println("[MovieDAO] Error filtering movies: " + e.getMessage());
+        }
+        return movies;
+    }
+
+    public List<Movie> smartSearch(com.movieticket.model.MovieSearchCriteria criteria) {
+        StringBuilder sql = new StringBuilder("SELECT * FROM movies WHERE 1=1");
+        List<Object> params = new ArrayList<>();
+
+        if (criteria.getKeyword() != null && !criteria.getKeyword().trim().isEmpty()) {
+            sql.append(" AND title LIKE ?");
+            params.add("%" + criteria.getKeyword().trim() + "%");
+        }
+
+        if (criteria.getGenre() != null && !criteria.getGenre().trim().isEmpty()) {
+            sql.append(" AND UPPER(genre) LIKE UPPER(?)");
+            params.add("%" + criteria.getGenre().trim() + "%");
+        }
+
+        if (criteria.getLanguage() != null && !criteria.getLanguage().trim().isEmpty()) {
+            sql.append(" AND UPPER(language) = UPPER(?)");
+            params.add(criteria.getLanguage().trim());
+        }
+
+        if (criteria.getMinRating() != null) {
+            sql.append(" AND rating >= ?");
+            params.add(criteria.getMinRating());
+        }
+        
+        if (criteria.getMaxRating() != null) {
+            sql.append(" AND rating <= ?");
+            params.add(criteria.getMaxRating());
+        }
+
+        if (criteria.getMinDuration() != null) {
+            sql.append(" AND duration >= ?");
+            params.add(criteria.getMinDuration());
+        }
+
+        if (criteria.getMaxDuration() != null) {
+            sql.append(" AND duration <= ?");
+            params.add(criteria.getMaxDuration());
+        }
+
+        if (criteria.getMinYear() != null) {
+            sql.append(" AND YEAR(release_date) >= ?");
+            params.add(criteria.getMinYear());
+        }
+
+        if (criteria.getMaxYear() != null) {
+            sql.append(" AND YEAR(release_date) <= ?");
+            params.add(criteria.getMaxYear());
+        }
+
+        sql.append(" ORDER BY release_date DESC, movie_id DESC LIMIT 20");
+
+        List<Movie> movies = new ArrayList<>();
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql.toString())) {
+
+            for (int i = 0; i < params.size(); i++) {
+                stmt.setObject(i + 1, params.get(i));
+            }
+
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    movies.add(mapResultSetToMovie(rs));
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("[MovieDAO] Error in smart search: " + e.getMessage());
         }
         return movies;
     }
@@ -277,10 +349,10 @@ public class MovieDAO {
 
     public List<Movie> getLatestMovies(int limit) {
         List<Movie> movies = new ArrayList<>();
-        String sql = "SELECT movie_id, title, genre, duration, language, rating, release_date, imdb_id, poster_url, tmdb_id, tmdb_poster_path FROM movies ORDER BY release_date DESC, movie_id DESC LIMIT ?";
+        String sql = "SELECT movie_id, title, genre, duration, language, rating, release_date, imdb_id, poster_url, tmdb_id, tmdb_poster_path FROM movies WHERE release_date IS NOT NULL AND release_date <= CURRENT_DATE ORDER BY release_date DESC, movie_id DESC LIMIT ?";
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setInt(1, limit <= 0 ? 10 : limit);
+            stmt.setInt(1, limit <= 0 ? 30 : limit);
             try (ResultSet rs = stmt.executeQuery()) {
                 while (rs.next()) {
                     movies.add(mapResultSetToMovie(rs));
@@ -292,14 +364,16 @@ public class MovieDAO {
         return movies;
     }
 
-    public List<Movie> getNowShowingMovies() {
+    public List<Movie> getNowShowingMovies(int limit) {
         List<Movie> movies = new ArrayList<>();
-        String sql = "SELECT * FROM movies WHERE release_date IS NULL OR release_date <= CURRENT_DATE ORDER BY release_date DESC";
+        String sql = "SELECT * FROM movies WHERE release_date IS NOT NULL AND release_date <= CURRENT_DATE ORDER BY release_date DESC, tmdb_popularity DESC, movie_id DESC LIMIT ?";
         try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql);
-             ResultSet rs = stmt.executeQuery()) {
-            while (rs.next()) {
-                movies.add(mapResultSetToMovie(rs));
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, limit <= 0 ? 30 : limit);
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    movies.add(mapResultSetToMovie(rs));
+                }
             }
         } catch (SQLException e) {
             System.err.println("[MovieDAO] Error fetching now showing movies: " + e.getMessage());
@@ -307,19 +381,80 @@ public class MovieDAO {
         return movies;
     }
 
-    public List<Movie> getUpcomingMovies() {
+    public List<Movie> getNowShowingMovies() {
+        return getNowShowingMovies(30);
+    }
+
+    public List<Movie> getUpcomingMovies(int limit) {
         List<Movie> movies = new ArrayList<>();
-        String sql = "SELECT * FROM movies WHERE release_date > CURRENT_DATE ORDER BY release_date ASC";
+        String sql = "SELECT * FROM movies WHERE release_date > CURRENT_DATE OR release_date IS NULL " +
+                     "ORDER BY (CASE WHEN release_date IS NULL THEN 1 ELSE 0 END), release_date ASC, tmdb_popularity DESC, movie_id DESC LIMIT ?";
         try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql);
-             ResultSet rs = stmt.executeQuery()) {
-            while (rs.next()) {
-                movies.add(mapResultSetToMovie(rs));
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, limit <= 0 ? 30 : limit);
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    movies.add(mapResultSetToMovie(rs));
+                }
             }
         } catch (SQLException e) {
             System.err.println("[MovieDAO] Error fetching upcoming movies: " + e.getMessage());
         }
         return movies;
+    }
+
+    public List<Movie> getUpcomingMovies() {
+        return getUpcomingMovies(30);
+    }
+
+    public List<Movie> getBollywoodAndIndianMovies(int limit) {
+        List<Movie> movies = new ArrayList<>();
+        String sql = "SELECT * FROM movies WHERE UPPER(language) IN ('HINDI', 'TAMIL', 'TELUGU', 'MALAYALAM', 'KANNADA', 'MARATHI', 'BENGALI', 'PUNJABI', 'GUJARATI', 'HI', 'TA', 'TE', 'ML', 'KN', 'MR', 'BN', 'PA', 'GU') " +
+                     "ORDER BY tmdb_popularity DESC, release_date DESC, movie_id DESC LIMIT ?";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, limit <= 0 ? 30 : limit);
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    movies.add(mapResultSetToMovie(rs));
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("[MovieDAO] Error fetching Bollywood and Indian cinema movies: " + e.getMessage());
+        }
+        return movies;
+    }
+
+    public List<Movie> getPopularMovies(int limit) {
+        List<Movie> movies = new ArrayList<>();
+        String sql = "SELECT * FROM movies ORDER BY COALESCE(tmdb_popularity, 0) DESC, rating DESC, release_date DESC, movie_id DESC LIMIT ?";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, limit <= 0 ? 30 : limit);
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    movies.add(mapResultSetToMovie(rs));
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("[MovieDAO] Error fetching popular movies: " + e.getMessage());
+        }
+        return movies;
+    }
+
+    public java.util.Set<Integer> getMovieIdsWithShows() {
+        java.util.Set<Integer> movieIds = new java.util.HashSet<>();
+        String sql = "SELECT DISTINCT movie_id FROM shows";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql);
+             ResultSet rs = stmt.executeQuery()) {
+            while (rs.next()) {
+                movieIds.add(rs.getInt("movie_id"));
+            }
+        } catch (SQLException e) {
+            System.err.println("[MovieDAO] Error fetching movie IDs with shows: " + e.getMessage());
+        }
+        return movieIds;
     }
 
     public int countMovies() throws SQLException {
@@ -523,5 +658,169 @@ public class MovieDAO {
             System.err.println("[MovieDAO] Error updating TMDB metadata: " + e.getMessage());
             return false;
         }
+    }
+
+    /**
+     * Upserts a discovered TMDB movie into MySQL:
+     * - Matches by TMDB ID, IMDb ID, or normalized Title.
+     * - If found, updates TMDB metadata, poster, and backdrop paths while preserving
+     *   all shows, bookings, favorites, and watchlists.
+     * - If not found, inserts the movie without creating fake shows or bookings.
+     * - Returns the generated or existing movie_id.
+     */
+    public int upsertMovieFromTmdb(com.movieticket.model.TmdbMovie tmdb, java.sql.Date releaseDateOverride) {
+        if (tmdb == null || tmdb.getTmdbId() <= 0) return -1;
+
+        // 1. Check existing by tmdb_id
+        Optional<Movie> existingOpt = findByTmdbId(tmdb.getTmdbId());
+
+        // 2. Check existing by imdb_id if present
+        if (existingOpt.isEmpty() && tmdb.getImdbId() != null && !tmdb.getImdbId().isBlank()) {
+            existingOpt = findByImdbId(tmdb.getImdbId());
+        }
+
+        // 3. Check existing by title & release year
+        if (existingOpt.isEmpty() && tmdb.getTitle() != null && !tmdb.getTitle().isBlank()) {
+            String title = tmdb.getTitle().trim();
+            List<Movie> all = getAllMovies();
+            for (Movie m : all) {
+                if (m.getTitle() != null && (m.getTitle().equalsIgnoreCase(title) ||
+                    (tmdb.getOriginalTitle() != null && m.getTitle().equalsIgnoreCase(tmdb.getOriginalTitle().trim())))) {
+                    existingOpt = Optional.of(m);
+                    break;
+                }
+            }
+        }
+
+        java.sql.Date relDate = releaseDateOverride;
+        if (relDate == null && tmdb.getReleaseDate() != null && tmdb.getReleaseDate().length() >= 10) {
+            try {
+                relDate = java.sql.Date.valueOf(tmdb.getReleaseDate().substring(0, 10));
+            } catch (Exception ignored) {}
+        }
+
+        String formattedLanguage = formatLanguage(tmdb.getOriginalLanguage());
+        String genre = tmdb.getPrimaryGenre();
+        int duration = tmdb.getRuntime() > 0 ? tmdb.getRuntime() : 120;
+
+        double voteAvg = tmdb.getVoteAverage();
+        if (voteAvg < 0.0) voteAvg = 0.0;
+        if (voteAvg > 9.9) voteAvg = 9.9;
+        java.math.BigDecimal rating = java.math.BigDecimal.valueOf(voteAvg).setScale(1, java.math.RoundingMode.HALF_UP);
+        java.math.BigDecimal popularity = java.math.BigDecimal.valueOf(tmdb.getPopularity()).setScale(4, java.math.RoundingMode.HALF_UP);
+
+        if (existingOpt.isPresent()) {
+            Movie existing = existingOpt.get();
+            int movieId = existing.getMovieId();
+
+            String updateSql = "UPDATE movies SET " +
+                    "tmdb_id = ?, " +
+                    "tmdb_poster_path = COALESCE(?, tmdb_poster_path), " +
+                    "tmdb_backdrop_path = COALESCE(?, tmdb_backdrop_path), " +
+                    "tmdb_vote_avg = ?, " +
+                    "tmdb_vote_count = ?, " +
+                    "tmdb_popularity = ?, " +
+                    "tmdb_last_updated = CURRENT_TIMESTAMP, " +
+                    "release_date = COALESCE(release_date, ?), " +
+                    "language = CASE WHEN language IS NULL OR language = '' OR language = 'Unknown' THEN ? ELSE language END, " +
+                    "genre = CASE WHEN genre IS NULL OR genre = '' OR genre = 'General' THEN ? ELSE genre END " +
+                    "WHERE movie_id = ?";
+
+            try (Connection conn = DatabaseConnection.getConnection();
+                 PreparedStatement stmt = conn.prepareStatement(updateSql)) {
+                stmt.setInt(1, tmdb.getTmdbId());
+                stmt.setString(2, tmdb.getPosterPath());
+                stmt.setString(3, tmdb.getBackdropPath());
+                stmt.setBigDecimal(4, rating);
+                stmt.setInt(5, tmdb.getVoteCount());
+                stmt.setBigDecimal(6, popularity);
+                stmt.setDate(7, relDate);
+                stmt.setString(8, formattedLanguage);
+                stmt.setString(9, genre);
+                stmt.setInt(10, movieId);
+                stmt.executeUpdate();
+            } catch (SQLException e) {
+                System.err.println("[MovieDAO] Error updating existing movie from TMDB: " + e.getMessage());
+            }
+            return movieId;
+        } else {
+            // Insert new movie record
+            String insertSql = "INSERT INTO movies (title, genre, duration, language, rating, release_date, tmdb_id, tmdb_poster_path, tmdb_backdrop_path, tmdb_vote_avg, tmdb_vote_count, tmdb_popularity, tmdb_last_updated, imdb_id) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)";
+            try (Connection conn = DatabaseConnection.getConnection();
+                 PreparedStatement stmt = conn.prepareStatement(insertSql, Statement.RETURN_GENERATED_KEYS)) {
+                stmt.setString(1, tmdb.getTitle());
+                stmt.setString(2, genre);
+                stmt.setInt(3, duration);
+                stmt.setString(4, formattedLanguage);
+                stmt.setBigDecimal(5, rating);
+                stmt.setDate(6, relDate);
+                stmt.setInt(7, tmdb.getTmdbId());
+                stmt.setString(8, tmdb.getPosterPath());
+                stmt.setString(9, tmdb.getBackdropPath());
+                stmt.setBigDecimal(10, rating);
+                stmt.setInt(11, tmdb.getVoteCount());
+                stmt.setBigDecimal(12, popularity);
+                stmt.setString(13, tmdb.getImdbId());
+
+                int affected = stmt.executeUpdate();
+                if (affected > 0) {
+                    try (ResultSet rs = stmt.getGeneratedKeys()) {
+                        if (rs.next()) {
+                            return rs.getInt(1);
+                        }
+                    }
+                }
+            } catch (SQLException e) {
+                System.err.println("[MovieDAO] Error inserting new TMDB movie: " + e.getMessage());
+            }
+            return -1;
+        }
+    }
+
+    public static String formatLanguage(String code) {
+        if (code == null || code.isBlank()) return "English";
+        String lower = code.trim().toLowerCase();
+        return switch (lower) {
+            case "hi" -> "Hindi";
+            case "ta" -> "Tamil";
+            case "te" -> "Telugu";
+            case "ml" -> "Malayalam";
+            case "kn" -> "Kannada";
+            case "en" -> "English";
+            case "mr" -> "Marathi";
+            case "bn" -> "Bengali";
+            case "pa" -> "Punjabi";
+            case "gu" -> "Gujarati";
+            case "es" -> "Spanish";
+            case "ja" -> "Japanese";
+            case "ko" -> "Korean";
+            case "fr" -> "French";
+            case "de" -> "German";
+            default -> Character.toUpperCase(code.charAt(0)) + code.substring(1);
+        };
+    }
+
+    public static String getLanguageCode(String name) {
+        if (name == null || name.isBlank()) return null;
+        String lower = name.trim().toLowerCase();
+        return switch (lower) {
+            case "hindi" -> "hi";
+            case "tamil" -> "ta";
+            case "telugu" -> "te";
+            case "malayalam" -> "ml";
+            case "kannada" -> "kn";
+            case "english" -> "en";
+            case "marathi" -> "mr";
+            case "bengali" -> "bn";
+            case "punjabi" -> "pa";
+            case "gujarati" -> "gu";
+            case "spanish" -> "es";
+            case "japanese" -> "ja";
+            case "korean" -> "ko";
+            case "french" -> "fr";
+            case "german" -> "de";
+            default -> null;
+        };
     }
 }

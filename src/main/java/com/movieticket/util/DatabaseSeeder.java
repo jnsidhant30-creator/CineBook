@@ -87,6 +87,144 @@ public class DatabaseSeeder {
      */
     public static void seed2026Movies() {
         seedCuratedOmdbMovies();
+        syncLiveMoviesFromTmdb(null, null);
+    }
+
+    /**
+     * Discovers and synchronizes live Bollywood, Indian regional (Tamil, Telugu, Malayalam, Kannada),
+     * and international releases, including unreleased and upcoming projects (e.g. Jailer 2).
+     */
+    public static void syncLiveMoviesFromTmdb(java.util.function.Consumer<String> progressCallback, Runnable onComplete) {
+        if (!TmdbConfig.isConfigured()) {
+            if (progressCallback != null) progressCallback.accept("TMDB is not configured.");
+            if (onComplete != null) onComplete.run();
+            return;
+        }
+
+        TmdbMovieService tmdbService = new TmdbMovieService();
+        MovieDAO movieDAO = new MovieDAO();
+
+        try {
+            if (progressCallback != null) progressCallback.accept("Discovering latest Bollywood, Regional & International releases...");
+
+            java.util.Map<Integer, TmdbMovie> uniqueDiscovered = new java.util.LinkedHashMap<>();
+
+            // 1. Now Playing in India (Theatrical) - Pages 1 & 2
+            for (int p = 1; p <= 2; p++) {
+                List<TmdbMovie> list = tmdbService.getNowPlayingMovies("IN", p);
+                if (list != null) {
+                    for (TmdbMovie m : list) {
+                        if (m != null && m.getTmdbId() > 0) uniqueDiscovered.putIfAbsent(m.getTmdbId(), m);
+                    }
+                }
+            }
+
+            // 2. Upcoming Theatrical in India - Pages 1 & 2
+            for (int p = 1; p <= 2; p++) {
+                List<TmdbMovie> list = tmdbService.getUpcomingMovies("IN", p);
+                if (list != null) {
+                    for (TmdbMovie m : list) {
+                        if (m != null && m.getTmdbId() > 0) uniqueDiscovered.putIfAbsent(m.getTmdbId(), m);
+                    }
+                }
+            }
+
+            // 3. Bollywood (Hindi) - Recent releases by date and by popularity
+            for (int p = 1; p <= 2; p++) {
+                List<TmdbMovie> list = tmdbService.discoverIndianMovies("hi", "primary_release_date.desc", p);
+                if (list != null) {
+                    for (TmdbMovie m : list) {
+                        if (m != null && m.getTmdbId() > 0) uniqueDiscovered.putIfAbsent(m.getTmdbId(), m);
+                    }
+                }
+            }
+            for (int p = 1; p <= 2; p++) {
+                List<TmdbMovie> list = tmdbService.discoverIndianMovies("hi", "popularity.desc", p);
+                if (list != null) {
+                    for (TmdbMovie m : list) {
+                        if (m != null && m.getTmdbId() > 0) uniqueDiscovered.putIfAbsent(m.getTmdbId(), m);
+                    }
+                }
+            }
+
+            // 4. Regional South Indian Cinema (Tamil, Telugu, Malayalam, Kannada)
+            for (int p = 1; p <= 2; p++) {
+                List<TmdbMovie> list = tmdbService.discoverIndianMovies("ta|te|ml|kn", "primary_release_date.desc", p);
+                if (list != null) {
+                    for (TmdbMovie m : list) {
+                        if (m != null && m.getTmdbId() > 0) uniqueDiscovered.putIfAbsent(m.getTmdbId(), m);
+                    }
+                }
+            }
+            for (int p = 1; p <= 2; p++) {
+                List<TmdbMovie> list = tmdbService.discoverIndianMovies("ta|te|ml|kn", "popularity.desc", p);
+                if (list != null) {
+                    for (TmdbMovie m : list) {
+                        if (m != null && m.getTmdbId() > 0) uniqueDiscovered.putIfAbsent(m.getTmdbId(), m);
+                    }
+                }
+            }
+
+            // 5. Popular International
+            List<TmdbMovie> popular = tmdbService.getPopularMovies(1);
+            if (popular != null) {
+                for (TmdbMovie m : popular) {
+                    if (m != null && m.getTmdbId() > 0) uniqueDiscovered.putIfAbsent(m.getTmdbId(), m);
+                }
+            }
+
+            // 6. Verified TMDB check for Jailer 2
+            try {
+                List<TmdbMovie> jailerList = tmdbService.searchMovies("Jailer 2");
+                if (jailerList != null) {
+                    for (TmdbMovie jm : jailerList) {
+                        if (jm.getTitle() != null && jm.getTitle().equalsIgnoreCase("Jailer 2")) {
+                            uniqueDiscovered.put(jm.getTmdbId(), jm);
+                            break;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            int total = uniqueDiscovered.size();
+            int current = 0;
+            int inserted = 0;
+            int updated = 0;
+
+            for (TmdbMovie tmdb : uniqueDiscovered.values()) {
+                current++;
+                if (progressCallback != null && current % 10 == 0) {
+                    progressCallback.accept(String.format("Synchronizing %d / %d movies...", current, total));
+                }
+
+                // Regional release date check
+                String indianDateStr = tmdbService.getIndianTheatricalReleaseDate(tmdb.getTmdbId(), tmdb.getReleaseDate());
+                java.sql.Date releaseDate = null;
+                if (indianDateStr != null && indianDateStr.length() >= 10) {
+                    try {
+                        releaseDate = java.sql.Date.valueOf(indianDateStr.substring(0, 10));
+                    } catch (Exception ignored) {}
+                }
+
+                boolean alreadyExisted = movieDAO.findByTmdbId(tmdb.getTmdbId()).isPresent();
+                int mid = movieDAO.upsertMovieFromTmdb(tmdb, releaseDate);
+                if (mid > 0) {
+                    if (alreadyExisted) updated++;
+                    else inserted++;
+                }
+            }
+
+            String summary = String.format("[DatabaseSeeder] Live Sync Complete: %d newly discovered, %d updated out of %d total candidates.",
+                    inserted, updated, total);
+            System.out.println(summary);
+            if (progressCallback != null) progressCallback.accept(summary);
+
+        } catch (Exception ex) {
+            System.err.println("[DatabaseSeeder] Error during live movie discovery: " + ex.getMessage());
+            if (progressCallback != null) progressCallback.accept("Movie discovery encountered an error: " + ex.getMessage());
+        } finally {
+            if (onComplete != null) onComplete.run();
+        }
     }
 
     /**
@@ -121,74 +259,71 @@ public class DatabaseSeeder {
                 boolean tmdbSuccess = false;
                 
                 // 1. TMDB PRIMARY FETCH
-                List<TmdbMovie> searchResults = tmdbService.searchMovies(title + " " + year);
-                if (searchResults != null && !searchResults.isEmpty()) {
-                    TmdbMovie bestMatch = null;
-                    for (TmdbMovie r : searchResults) {
-                        boolean titleMatch = false;
-                        if (r.getTitle() != null && (r.getTitle().equalsIgnoreCase(title) || r.getTitle().toLowerCase().contains(title.toLowerCase()))) titleMatch = true;
-                        if (r.getOriginalTitle() != null && r.getOriginalTitle().equalsIgnoreCase(title)) titleMatch = true;
-                        
-                        boolean yearMatch = true;
-                        if (r.getReleaseDate() != null && r.getReleaseDate().length() >= 4) {
-                            try {
-                                int tmdbYear = Integer.parseInt(r.getReleaseDate().substring(0, 4));
-                                yearMatch = Math.abs(Integer.parseInt(year) - tmdbYear) <= 1;
-                            } catch (Exception ignored) {}
-                        }
-                        
-                        if (titleMatch && yearMatch) {
-                            bestMatch = r;
-                            break;
-                        }
-                    }
-                    
-                    if (bestMatch != null) {
-                        TmdbMovie fullTmdb = tmdbService.getMovieDetails(bestMatch.getTmdbId());
-                        if (fullTmdb != null && fullTmdb.getPosterPath() != null && !fullTmdb.getPosterPath().isBlank()) {
-                            // Map TMDB to Movie entity
-                            Movie movie = mapTmdbToMovie(fullTmdb);
+                try {
+                    List<TmdbMovie> searchResults = tmdbService.searchMovies(title + " " + year);
+                    if (searchResults != null && !searchResults.isEmpty()) {
+                        TmdbMovie bestMatch = null;
+                        for (TmdbMovie r : searchResults) {
+                            boolean titleMatch = false;
+                            if (r.getTitle() != null && (r.getTitle().equalsIgnoreCase(title) || r.getTitle().toLowerCase().contains(title.toLowerCase()))) titleMatch = true;
+                            if (r.getOriginalTitle() != null && r.getOriginalTitle().equalsIgnoreCase(title)) titleMatch = true;
                             
-                            // Duplicate Check
-                            Optional<Movie> existingByTmdb = movieDAO.findByTmdbId(fullTmdb.getTmdbId());
-                            Optional<Movie> existingByTitle = Optional.empty();
-                            if (existingByTmdb.isEmpty()) {
-                                List<Movie> all = movieDAO.getAllMovies();
-                                existingByTitle = all.stream()
-                                        .filter(m -> m.getTitle() != null && m.getTitle().equalsIgnoreCase(title))
-                                        .findFirst();
+                            boolean yearMatch = true;
+                            if (r.getReleaseDate() != null && r.getReleaseDate().length() >= 4) {
+                                try {
+                                    int tmdbYear = Integer.parseInt(r.getReleaseDate().substring(0, 4));
+                                    yearMatch = Math.abs(Integer.parseInt(year) - tmdbYear) <= 1;
+                                } catch (Exception ignored) {}
                             }
                             
-                            Optional<Movie> existing = existingByTmdb.isPresent() ? existingByTmdb : existingByTitle;
-                            
-                            if (existing.isPresent()) {
-                                Movie existingMovie = existing.get();
-                                boolean needsUpdate = existingMovie.getTmdbId() == null || existingMovie.getTmdbId() == 0 || 
-                                                      existingMovie.getTmdbPosterPath() == null || existingMovie.getTmdbPosterPath().isBlank();
+                            if (titleMatch && yearMatch) {
+                                bestMatch = r;
+                                break;
+                            }
+                        }
+                        
+                        if (bestMatch != null) {
+                            TmdbMovie fullTmdb = tmdbService.getMovieDetails(bestMatch.getTmdbId());
+                            if (fullTmdb != null && fullTmdb.getPosterPath() != null && !fullTmdb.getPosterPath().isBlank()) {
+                                // Map TMDB to Movie entity
+                                Movie movie = mapTmdbToMovie(fullTmdb);
                                 
-                                if (needsUpdate) {
-                                    boolean updated = movieDAO.updateTmdbMetadata(existingMovie.getMovieId(), fullTmdb);
-                                    if (updated) updatedCount++;
-                                } else {
-                                    preservedCount++;
+                                // Duplicate Check
+                                Optional<Movie> existingByTmdb = movieDAO.findByTmdbId(fullTmdb.getTmdbId());
+                                Optional<Movie> existingByTitle = Optional.empty();
+                                if (existingByTmdb.isEmpty()) {
+                                    List<Movie> all = movieDAO.getAllMovies();
+                                    existingByTitle = all.stream()
+                                            .filter(m -> m.getTitle() != null && m.getTitle().equalsIgnoreCase(title))
+                                            .findFirst();
                                 }
-                            } else {
-                                int generatedId = movieDAO.addMovieWithTmdb(movie, fullTmdb.getTmdbId(), fullTmdb.getPosterPath(), fullTmdb.getBackdropPath());
-                                if (generatedId > 0) {
-                                    insertedCount++;
-                                    movie.setMovieId(generatedId);
+                                
+                                Optional<Movie> existing = existingByTmdb.isPresent() ? existingByTmdb : existingByTitle;
+                                
+                                if (existing.isPresent()) {
+                                    Movie existingMovie = existing.get();
+                                    boolean needsUpdate = existingMovie.getTmdbId() == null || existingMovie.getTmdbId() == 0 || 
+                                                          existingMovie.getTmdbPosterPath() == null || existingMovie.getTmdbPosterPath().isBlank();
                                     
-                                    List<Show> shows = showDAO.getShowsByMovie(generatedId);
-                                    if (shows.isEmpty() && defaultTheatreId > 0) {
-                                        Show s = new Show(0, generatedId, defaultTheatreId, LocalDate.now(), LocalTime.of(19, 30), new BigDecimal("250.00"));
-                                        s.setScreenId(defaultScreenId);
-                                        showDAO.addShow(s);
+                                    if (needsUpdate) {
+                                        boolean updated = movieDAO.updateTmdbMetadata(existingMovie.getMovieId(), fullTmdb);
+                                        if (updated) updatedCount++;
+                                    } else {
+                                        preservedCount++;
+                                    }
+                                } else {
+                                    int generatedId = movieDAO.addMovieWithTmdb(movie, fullTmdb.getTmdbId(), fullTmdb.getPosterPath(), fullTmdb.getBackdropPath());
+                                    if (generatedId > 0) {
+                                        insertedCount++;
+                                        movie.setMovieId(generatedId);
                                     }
                                 }
+                                tmdbSuccess = true;
                             }
-                            tmdbSuccess = true;
                         }
                     }
+                } catch (Exception tmdbEx) {
+                    System.err.println("[DatabaseSeeder] TMDB fetch failed for \"" + title + "\": " + tmdbEx.getMessage() + ". Falling back to OMDb.");
                 }
                 
                 // 2. OMDb FALLBACK
@@ -233,13 +368,6 @@ public class DatabaseSeeder {
                         if (generatedId > 0) {
                             insertedCount++;
                             movie.setMovieId(generatedId);
-                            
-                            List<Show> shows = showDAO.getShowsByMovie(generatedId);
-                            if (shows.isEmpty() && defaultTheatreId > 0) {
-                                Show s = new Show(0, generatedId, defaultTheatreId, LocalDate.now(), LocalTime.of(19, 30), new BigDecimal("250.00"));
-                                s.setScreenId(defaultScreenId);
-                                showDAO.addShow(s);
-                            }
                         }
                     }
                 }

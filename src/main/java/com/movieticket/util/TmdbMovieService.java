@@ -178,7 +178,11 @@ public class TmdbMovieService {
     }
 
     public List<TmdbMovie> getPopularMovies() {
-        return getCachedList("popular", () -> parseMovieList(apiClient.getJson("/movie/popular", "language=en-US&page=1")));
+        return getPopularMovies(1);
+    }
+
+    public List<TmdbMovie> getPopularMovies(int page) {
+        return getCachedList("popular_p" + page, () -> parseMovieList(apiClient.getJson("/movie/popular", "language=en-US&page=" + page)));
     }
 
     public List<TmdbMovie> getTopRatedMovies() {
@@ -186,7 +190,13 @@ public class TmdbMovieService {
     }
 
     public List<TmdbMovie> getUpcomingMovies() {
-        return getCachedList("upcoming", () -> parseMovieList(apiClient.getJson("/movie/upcoming", "language=en-US&page=1")));
+        return getUpcomingMovies("IN", 1);
+    }
+
+    public List<TmdbMovie> getUpcomingMovies(String region, int page) {
+        String cacheKey = "upcoming_" + (region != null ? region : "ALL") + "_p" + page;
+        String params = "language=en-US&page=" + page + (region != null && !region.isBlank() ? "&region=" + region : "");
+        return getCachedList(cacheKey, () -> parseMovieList(apiClient.getJson("/movie/upcoming", params)));
     }
 
     public List<TmdbMovie> getTrendingMovies() {
@@ -194,7 +204,63 @@ public class TmdbMovieService {
     }
 
     public List<TmdbMovie> getNowPlayingMovies() {
-        return getCachedList("now_playing", () -> parseMovieList(apiClient.getJson("/movie/now_playing", "language=en-US&page=1")));
+        return getNowPlayingMovies("IN", 1);
+    }
+
+    public List<TmdbMovie> getNowPlayingMovies(String region, int page) {
+        String cacheKey = "now_playing_" + (region != null ? region : "ALL") + "_p" + page;
+        String params = "language=en-US&page=" + page + (region != null && !region.isBlank() ? "&region=" + region : "");
+        return getCachedList(cacheKey, () -> parseMovieList(apiClient.getJson("/movie/now_playing", params)));
+    }
+
+    public List<TmdbMovie> discoverIndianMovies(String languages, String sortBy, int page) {
+        String cacheKey = "discover_in_" + (languages != null ? languages : "all") + "_" + sortBy + "_p" + page;
+        StringBuilder params = new StringBuilder("language=en-US&include_adult=false&page=").append(page);
+        if (languages != null && !languages.isBlank()) {
+            params.append("&with_original_language=").append(languages);
+        }
+        if (sortBy != null && !sortBy.isBlank()) {
+            params.append("&sort_by=").append(sortBy);
+        } else {
+            params.append("&sort_by=popularity.desc");
+        }
+        // Region India
+        params.append("&region=IN");
+        return getCachedList(cacheKey, () -> parseMovieList(apiClient.getJson("/discover/movie", params.toString())));
+    }
+
+    public String getIndianTheatricalReleaseDate(int tmdbId, String fallbackDate) {
+        try {
+            String json = apiClient.getJson("/movie/" + tmdbId + "/release_dates");
+            if (json == null) return fallbackDate;
+            String resultsArray = TmdbJsonParser.field(json, "results");
+            List<String> countryObjects = TmdbJsonParser.splitObjects(resultsArray);
+            for (String cObj : countryObjects) {
+                String iso = TmdbJsonParser.field(cObj, "iso_3166_1");
+                if ("IN".equalsIgnoreCase(iso)) {
+                    String releaseDatesArray = TmdbJsonParser.field(cObj, "release_dates");
+                    List<String> rdObjects = TmdbJsonParser.splitObjects(releaseDatesArray);
+                    String bestDate = null;
+                    for (String rdObj : rdObjects) {
+                        String typeStr = TmdbJsonParser.field(rdObj, "type");
+                        String dateStr = TmdbJsonParser.field(rdObj, "release_date");
+                        if (dateStr != null && dateStr.length() >= 10) {
+                            String parsedDate = dateStr.substring(0, 10);
+                            if ("3".equals(typeStr)) { // Theatrical release
+                                return parsedDate;
+                            }
+                            if (bestDate == null) {
+                                bestDate = parsedDate;
+                            }
+                        }
+                    }
+                    if (bestDate != null) return bestDate;
+                }
+            }
+        } catch (Exception e) {
+            // Safe fallback
+        }
+        return fallbackDate;
     }
 
     public List<TmdbMovie> discoverMovies(String params) {
@@ -234,6 +300,7 @@ public class TmdbMovieService {
         m.setOriginalLanguage(TmdbJsonParser.field(obj, "original_language"));
         m.setTagline(TmdbJsonParser.field(obj, "tagline"));
         m.setStatus(TmdbJsonParser.field(obj, "status"));
+        m.setImdbId(TmdbJsonParser.field(obj, "imdb_id"));
         
         String runtimeStr = TmdbJsonParser.field(obj, "runtime");
         if (runtimeStr != null && !runtimeStr.isEmpty()) {

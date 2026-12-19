@@ -11,6 +11,7 @@ import com.movieticket.model.User;
 import com.movieticket.util.UserSession;
 import com.movieticket.view.ShowManagementView;
 import com.movieticket.view.ConflictResolutionDialog;
+import com.movieticket.service.ShowtimeService;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
@@ -47,6 +48,7 @@ public class ShowController {
     private final MovieDAO movieDAO;
     private final TheatreDAO theatreDAO;
     private final NotifyMeDAO notifyMeDAO;
+    private final ShowtimeService showtimeService;
 
     private ShowManagementView view;
     private Runnable onShowDataChanged;
@@ -64,6 +66,7 @@ public class ShowController {
         this.movieDAO = new MovieDAO();
         this.theatreDAO = new TheatreDAO();
         this.notifyMeDAO = new NotifyMeDAO();
+        this.showtimeService = new ShowtimeService();
     }
 
     public ShowController(ShowDAO showDAO, MovieDAO movieDAO, TheatreDAO theatreDAO) {
@@ -71,6 +74,7 @@ public class ShowController {
         this.movieDAO = movieDAO != null ? movieDAO : new MovieDAO();
         this.theatreDAO = theatreDAO != null ? theatreDAO : new TheatreDAO();
         this.notifyMeDAO = new NotifyMeDAO();
+        this.showtimeService = new ShowtimeService();
     }
 
     /**
@@ -372,10 +376,10 @@ public class ShowController {
         }
 
         // 6. Scheduling Conflict Detection
-        Show conflictingShow = hasScheduleConflict(selectedTheatre.getTheatreId(), screen, showDate, startTime, endTime, 0);
+        Show conflictingShow = showtimeService.hasScheduleConflict(selectedTheatre.getTheatreId(), screen, showDate, startTime, endTime, 0);
         if (conflictingShow != null) {
             int duration = getMovieDuration(selectedMovie.getMovieId());
-            List<LocalTime> suggestions = findAvailableSlots(selectedTheatre.getTheatreId(), screen, showDate, duration);
+            List<LocalTime> suggestions = showtimeService.findAvailableSlots(selectedTheatre.getTheatreId(), screen, showDate, duration);
             
             ConflictResolutionDialog dialog = new ConflictResolutionDialog((JFrame) SwingUtilities.getWindowAncestor(view),
                     conflictingShow, selectedMovie.getTitle(), startTime, endTime, suggestions);
@@ -407,21 +411,29 @@ public class ShowController {
         show.setPremiumPrice(premiumPrice);
         show.setVipPrice(vipPrice);
 
-        int generatedId = showDAO.addShow(show);
-        if (generatedId > 0) {
-            JOptionPane.showMessageDialog(view, "Show added successfully.",
-                    "Success", JOptionPane.INFORMATION_MESSAGE);
-            
-            // Notify users who requested to be notified when this movie becomes available
-            notifyMeDAO.notifySubscribedUsers(selectedMovie.getMovieId(), selectedMovie.getTitle());
-            
-            clearForm();
-            refreshTable();
-            notifyDataChanged();
-        } else {
-            JOptionPane.showMessageDialog(view, "Unable to add show. Please try again.",
-                    "Database Error", JOptionPane.ERROR_MESSAGE);
-        }
+        view.getAddButton().setEnabled(false);
+        new SwingWorker<Integer, Void>() {
+            @Override
+            protected Integer doInBackground() throws Exception {
+                return showtimeService.addShow(show);
+            }
+            @Override
+            protected void done() {
+                try {
+                    int id = get();
+                    JOptionPane.showMessageDialog(view, "Show added successfully! (ID: " + id + ")",
+                            "Success", JOptionPane.INFORMATION_MESSAGE);
+                    clearForm();
+                    refreshTable();
+                    notifyDataChanged();
+                } catch (Exception ex) {
+                    JOptionPane.showMessageDialog(view, ex.getMessage(),
+                            "Error", JOptionPane.ERROR_MESSAGE);
+                } finally {
+                    view.getAddButton().setEnabled(true);
+                }
+            }
+        }.execute();
     }
 
     /**
@@ -554,10 +566,10 @@ public class ShowController {
         }
 
         // Check scheduling conflicts excluding the current show being edited
-        Show conflictingShow = hasScheduleConflict(selectedTheatre.getTheatreId(), screen, showDate, startTime, endTime, showId);
+        Show conflictingShow = showtimeService.hasScheduleConflict(selectedTheatre.getTheatreId(), screen, showDate, startTime, endTime, showId);
         if (conflictingShow != null) {
             int duration = getMovieDuration(selectedMovie.getMovieId());
-            List<LocalTime> suggestions = findAvailableSlots(selectedTheatre.getTheatreId(), screen, showDate, duration);
+            List<LocalTime> suggestions = showtimeService.findAvailableSlots(selectedTheatre.getTheatreId(), screen, showDate, duration);
             
             ConflictResolutionDialog dialog = new ConflictResolutionDialog((JFrame) SwingUtilities.getWindowAncestor(view),
                     conflictingShow, selectedMovie.getTitle(), startTime, endTime, suggestions);
@@ -589,17 +601,30 @@ public class ShowController {
         show.setPremiumPrice(premiumPrice);
         show.setVipPrice(vipPrice);
 
-        boolean updated = showDAO.updateShow(show);
-        if (updated) {
-            JOptionPane.showMessageDialog(view, "Show updated successfully.",
-                    "Success", JOptionPane.INFORMATION_MESSAGE);
-            clearForm();
-            refreshTable();
-            notifyDataChanged();
-        } else {
-            JOptionPane.showMessageDialog(view, "Unable to update show. Please try again.",
-                    "Database Error", JOptionPane.ERROR_MESSAGE);
-        }
+        view.getUpdateButton().setEnabled(false);
+        new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                showtimeService.updateShow(show);
+                return null;
+            }
+            @Override
+            protected void done() {
+                try {
+                    get();
+                    JOptionPane.showMessageDialog(view, "Show updated successfully.",
+                            "Success", JOptionPane.INFORMATION_MESSAGE);
+                    clearForm();
+                    refreshTable();
+                    notifyDataChanged();
+                } catch (Exception ex) {
+                    JOptionPane.showMessageDialog(view, ex.getMessage(),
+                            "Error", JOptionPane.ERROR_MESSAGE);
+                } finally {
+                    view.getUpdateButton().setEnabled(true);
+                }
+            }
+        }.execute();
     }
 
     /**
@@ -637,90 +662,41 @@ public class ShowController {
             if (proceed != JOptionPane.YES_OPTION) {
                 return;
             }
-        } else {
-            int confirm = JOptionPane.showConfirmDialog(view,
-                    "Are you sure you want to delete this show?",
-                    "Confirm Delete", JOptionPane.YES_NO_OPTION);
-            if (confirm != JOptionPane.YES_OPTION) {
-                return;
-            }
         }
 
-        boolean deleted = showDAO.deleteShow(showId);
-        if (deleted) {
-            JOptionPane.showMessageDialog(view, "Show deleted successfully.",
-                    "Success", JOptionPane.INFORMATION_MESSAGE);
-            clearForm();
-            refreshTable();
-            notifyDataChanged();
-        } else {
-            JOptionPane.showMessageDialog(view, "Unable to delete show. Please check database connection.",
-                    "Database Error", JOptionPane.ERROR_MESSAGE);
+        int confirm = JOptionPane.showConfirmDialog(view,
+                "Are you sure you want to delete/cancel Show ID " + showId + "?",
+                "Confirm Delete", JOptionPane.YES_NO_OPTION);
+
+        if (confirm == JOptionPane.YES_OPTION) {
+            view.getDeleteButton().setEnabled(false);
+            new SwingWorker<Void, Void>() {
+                @Override
+                protected Void doInBackground() throws Exception {
+                    showtimeService.cancelShow(showId);
+                    return null;
+                }
+                @Override
+                protected void done() {
+                    try {
+                        get();
+                        JOptionPane.showMessageDialog(view, "Show successfully cancelled/deleted.",
+                                "Success", JOptionPane.INFORMATION_MESSAGE);
+                        clearForm();
+                        refreshTable();
+                        notifyDataChanged();
+                    } catch (Exception ex) {
+                        JOptionPane.showMessageDialog(view, ex.getMessage(),
+                                "Error", JOptionPane.ERROR_MESSAGE);
+                    } finally {
+                        view.getDeleteButton().setEnabled(true);
+                    }
+                }
+            }.execute();
         }
     }
 
-    /**
-     * Detects overlapping scheduling conflicts for the same theatre, screen, and date.
-     * Includes a 15-minute buffer time after existing shows.
-     * Returns the conflicting Show if found, or null if no conflict.
-     */
-    public Show hasScheduleConflict(int theatreId, String screenNumber, LocalDate showDate, LocalTime newStart, LocalTime newEnd, int excludeShowId) {
-        List<Show> existingShows = showDAO.getShowsByTheatreAndDate(theatreId, showDate);
-        for (Show existing : existingShows) {
-            if (excludeShowId > 0 && existing.getShowId() == excludeShowId) continue;
-            if (!existing.getScreenNumber().equals(screenNumber)) continue;
 
-            LocalTime exStart = existing.getShowTime();
-            LocalTime exEnd = existing.getEndTime();
-            if (exEnd == null) {
-                int durationMinutes = getMovieDuration(existing.getMovieId());
-                exEnd = exStart.plusMinutes(durationMinutes > 0 ? durationMinutes : 120);
-            }
-            
-            // Add 15-minute buffer
-            exEnd = exEnd.plusMinutes(15);
-
-            // Overlap check: existingStart < newEnd && existingEnd > newStart
-            if (exStart.isBefore(newEnd) && exEnd.isAfter(newStart)) {
-                return existing;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Calculates available time slots for a specific screen on a date, accounting for 15-min buffers.
-     */
-    public List<LocalTime> findAvailableSlots(int theatreId, String screenNumber, LocalDate date, int durationMinutes) {
-        List<LocalTime> suggested = new ArrayList<>();
-        List<Show> existingShows = showDAO.getShowsByTheatreAndDate(theatreId, date);
-        existingShows.removeIf(s -> !s.getScreenNumber().equals(screenNumber));
-        existingShows.sort(Comparator.comparing(Show::getShowTime));
-        
-        LocalTime currentStart = LocalTime.of(8, 0); // Cinema opens at 8 AM
-        LocalTime endOfDay = LocalTime.of(23, 59).minusMinutes(durationMinutes);
-        
-        for (Show existing : existingShows) {
-            LocalTime exStart = existing.getShowTime();
-            // Try to fit between currentStart and exStart
-            if (!currentStart.plusMinutes(durationMinutes).isAfter(exStart)) {
-                suggested.add(currentStart);
-            }
-            
-            LocalTime exEnd = existing.getEndTime();
-            if (exEnd == null) {
-                exEnd = exStart.plusMinutes(getMovieDuration(existing.getMovieId()));
-            }
-            currentStart = exEnd.plusMinutes(15); // 15 min buffer after show
-        }
-        
-        // After last show
-        if (!currentStart.isAfter(endOfDay)) {
-            suggested.add(currentStart);
-        }
-        
-        return suggested;
-    }
 
     public void clearForm() {
         if (view == null) return;
