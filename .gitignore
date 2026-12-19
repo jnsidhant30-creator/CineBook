@@ -57,3 +57,29 @@ db.properties
 .env
 *.env
 local.properties
+
+# Local Windows distribution backups
+/dist_backup/
+
+# Publish packaged applications as GitHub Release assets.
+*.exe
+*.msi
+*.apk
+*.aab
+*.tmp
+/logs/
+
+# Local test exports, request payloads and editor backups
+/Project_Report_Screenshots/
+/payload.json
+/AdminAnalyticsView_backup.txt
+
+# Local credentials and signing material
+.env.*
+!.env.example
+!.env.template
+*.jks
+*.keystore
+
+# Maven Wrapper bootstrap JAR is a build input
+!/.mvn/wrapper/maven-wrapper.jar
