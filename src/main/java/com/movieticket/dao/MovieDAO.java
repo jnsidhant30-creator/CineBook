@@ -295,7 +295,7 @@ public class MovieDAO {
         return false;
     }
 
-    private Movie mapResultSetToMovie(ResultSet rs) throws SQLException {
+    Movie mapResultSetToMovie(ResultSet rs) throws SQLException {
         Date relDate = null;
         try {
             relDate = rs.getDate("release_date");

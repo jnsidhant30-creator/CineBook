@@ -45,12 +45,14 @@ public class TrailerDialog extends JDialog {
         headerPanel.setLayout(new BoxLayout(headerPanel, BoxLayout.Y_AXIS));
         headerPanel.setOpaque(false);
 
-        JLabel lblHeader = new JLabel("🎬 WATCH TRAILER");
+        JLabel lblHeader = new JLabel("WATCH TRAILER");
         lblHeader.setFont(ThemeManager.getFont(Font.BOLD, 18));
         lblHeader.setForeground(CineBookTheme.ACCENT_GOLD);
         lblHeader.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        JLabel lblTitle = new JLabel(movieTitle);
+        JLabel lblTitle = new JLabel();
+        lblTitle.putClientProperty("html.disable", true);
+        lblTitle.setText(movieTitle);
         lblTitle.setFont(ThemeManager.getFont(Font.BOLD, 28));
         lblTitle.setForeground(CineBookTheme.TEXT_PRIMARY);
         lblTitle.setAlignmentX(Component.CENTER_ALIGNMENT);

@@ -54,7 +54,7 @@ public class UserDashboardController {
     private final com.movieticket.util.CinePointsService cinePointsService;
     private final TmdbController tmdbController;
     private final com.movieticket.service.KieMovieAssistantService assistantService;
-    private final com.movieticket.service.AiConciergeService aiConciergeService;
+    private final AssistantController chat;
 
     private List<Movie> cachedMovies = new ArrayList<>();
     private final Map<Integer, Theatre> theatreMap = new HashMap<>();
@@ -77,10 +77,34 @@ public class UserDashboardController {
         this.cinePointsService = new com.movieticket.util.CinePointsService();
         this.tmdbController = new TmdbController();
         this.assistantService = new com.movieticket.service.KieMovieAssistantService();
-        this.aiConciergeService = new com.movieticket.service.AiConciergeService();
+        this.chat = new AssistantController(view.getMovieAssistantView(), new com.movieticket.service.AiConciergeService());
+        view.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosed(java.awt.event.WindowEvent e) { chat.close(); }
+        });
 
         checkUserAccess();
+        view.setAssistantAction(e -> {
+            view.showCard("AI Assistant");
+            view.getMovieAssistantView().getInputField().requestFocusInWindow();
+            updateNotificationBadge();
+        });
         
+        com.movieticket.view.MovieAssistantView assistantView = view.getMovieAssistantView();
+        assistantView.onMovie(movie -> handleMovieCardClick(movie, true), (movie, key) -> {
+            String year = movie.getReleaseDate() == null ? null : movie.getReleaseDate().toString().substring(0,4);
+            if (key != null) {
+                new com.movieticket.view.TrailerDialog(view, movie.getTitle(), key, year).setVisible(true);
+            } else {
+                selectedMovie = movie;
+                handleWatchTrailer();
+            }
+        }, movie -> {
+            handleMovieCardClick(movie, true);
+            view.getShowSelectionView().getMovieTitleLabel().setText(movie.getTitle());
+            view.getShowSelectionView().getShowsContainer().removeAll();
+            view.showCard("Select Show");
+        });
+
         // Background heavy initializations
         new SwingWorker<Void, Void>() {
             @Override
@@ -206,42 +230,10 @@ public class UserDashboardController {
             updateNotificationBadge();
             view.showCard("CinePoints");
         });
-        view.setAssistantAction(e -> {
-            updateNotificationBadge();
-            view.showCard("AI Assistant");
-        });
+
         view.setLogoutAction(e -> handleLogout());
         view.setProfileAction(e -> handleProfileClick());
         view.setNotificationsAction(e -> handleNotificationBellClick());
-
-        com.movieticket.view.MovieAssistantView assistantView = view.getMovieAssistantView();
-        assistantView.getClearButton().addActionListener(e -> {
-            assistantView.clearChat();
-            aiConciergeService.clearHistory();
-            if (assistantView.getMoviesGridPanel() != null) {
-                assistantView.getMoviesGridPanel().removeAll();
-                assistantView.getMoviesGridPanel().revalidate();
-                assistantView.getMoviesGridPanel().repaint();
-            }
-        });
-        assistantView.getInputField().addActionListener(e -> handleAssistantQuery());
-        assistantView.getAskButton().addActionListener(e -> handleAssistantQuery());
-        assistantView.getChatPane().addHyperlinkListener(e -> {
-            if (e.getEventType() == javax.swing.event.HyperlinkEvent.EventType.ACTIVATED) {
-                String desc = e.getDescription();
-                if (desc != null && desc.startsWith("movie:")) {
-                    try {
-                        int movieId = Integer.parseInt(desc.substring(6));
-                        Optional<Movie> mOpt = movieDAO.getMovieById(movieId);
-                        if (mOpt.isPresent()) {
-                            handleMovieCardClick(mOpt.get());
-                        }
-                    } catch (Exception ex) {
-                        System.err.println("Failed to navigate to AI recommended movie: " + desc);
-                    }
-                }
-            }
-        });
 
         MovieListView movieListView = view.getMovieListView();
         MovieDetailsView detailsView = view.getMovieDetailsView();
@@ -299,61 +291,6 @@ public class UserDashboardController {
         });
         detailsView.getBtnWatchlist().addActionListener(e -> handleWatchlistToggle());
         detailsView.getBtnFavorite().addActionListener(e -> handleFavoriteToggle());
-    }
-
-    private void handleAssistantQuery() {
-        com.movieticket.view.MovieAssistantView assistantView = view.getMovieAssistantView();
-        String query = assistantView.getInputValue();
-        if (query.isEmpty()) {
-            return;
-        }
-
-        assistantView.clearInput();
-        assistantView.appendMessage("You", query);
-        assistantView.setLoading(true);
-
-        new SwingWorker<List<Movie>, Void>() {
-            @Override
-            protected List<Movie> doInBackground() {
-                return aiConciergeService.getRecommendations(query);
-            }
-
-            @Override
-            protected void done() {
-                assistantView.setLoading(false);
-                try {
-                    List<Movie> results = get();
-                    if (results == null) {
-                        assistantView.appendMessage("System", "An error occurred while communicating with the AI service.");
-                    } else if (results.isEmpty()) {
-                        assistantView.appendMessage("AI", "I couldn't find any movies matching that criteria. Could you try asking in a different way?");
-                        assistantView.getMoviesGridPanel().removeAll();
-                        assistantView.getMoviesGridPanel().revalidate();
-                        assistantView.getMoviesGridPanel().repaint();
-                    } else {
-                        assistantView.appendMessage("AI", "Here is what I found for you!");
-                        
-                        JPanel gridPanel = assistantView.getMoviesGridPanel();
-                        gridPanel.removeAll();
-                        for (Movie m : results) {
-                            com.movieticket.view.components.MovieCardPanel card = new com.movieticket.view.components.MovieCardPanel(m);
-                            card.setOnClickAction(() -> handleMovieCardClick(m));
-                            card.setOnBookAction(() -> {
-                                selectedMovie = m;
-                                view.getShowSelectionView().getMovieTitleLabel().setText(m.getTitle());
-                                loadShowsForMovie(m.getMovieId());
-                                view.showCard("Select Show");
-                            });
-                            gridPanel.add(card);
-                        }
-                        gridPanel.revalidate();
-                        gridPanel.repaint();
-                    }
-                } catch (Exception ex) {
-                    assistantView.appendMessage("System", "An error occurred while communicating with the AI service.");
-                }
-            }
-        }.execute();
     }
 
     private void handleWatchTrailer() {
@@ -420,7 +357,7 @@ public class UserDashboardController {
     private static volatile boolean startupSyncDone = false;
 
     private void triggerStartupSyncIfNeeded() {
-        if (startupSyncDone) return;
+        if (startupSyncDone || Boolean.parseBoolean(System.getenv("CINEBOOK_SKIP_STARTUP_SYNC"))) return;
         startupSyncDone = true;
 
         new SwingWorker<Void, Void>() {
@@ -507,7 +444,7 @@ public class UserDashboardController {
                     // Hero movie
                     Movie hero = !nowShowing.isEmpty() ? nowShowing.get(0) : (!latest.isEmpty() ? latest.get(0) : null);
                     if (hero != null) {
-                        selectedMovie = hero;
+                        if (movieListView.isShowing() || selectedMovie == null) selectedMovie = hero;
                         new SwingWorker<Image, Void>() {
                             @Override
                             protected Image doInBackground() {
@@ -780,12 +717,6 @@ public class UserDashboardController {
         if (query.isEmpty()) return;
 
         // Try exact match first
-        List<Movie> exactMatches = movieDAO.searchMovies(query);
-        if (!exactMatches.isEmpty()) {
-            populateMovieTable(exactMatches);
-            return;
-        }
-
         JPanel gridPanel = view.getMovieListView().getMoviesGridPanel();
         gridPanel.removeAll();
         gridPanel.add(new JLabel(" ✨ AI is analyzing your search..."));
@@ -795,6 +726,8 @@ public class UserDashboardController {
         new SwingWorker<List<Movie>, Void>() {
             @Override
             protected List<Movie> doInBackground() {
+                List<Movie> exactMatches = movieDAO.searchMovies(query);
+                if (!exactMatches.isEmpty()) return exactMatches;
                 // Get AI extracted criteria
                 com.movieticket.model.MovieSearchCriteria criteria = assistantService.parseSearchCriteria(query, null);
                 
@@ -842,6 +775,10 @@ public class UserDashboardController {
     }
 
     private void handleMovieCardClick(Movie movie) {
+        handleMovieCardClick(movie, false);
+    }
+
+    private void handleMovieCardClick(Movie movie, boolean fromChat) {
         if (movie == null) return;
         
         selectedMovie = movie;
@@ -1028,7 +965,7 @@ public class UserDashboardController {
         }.execute();
 
         // 7. Load shows asynchronously
-        loadShowsForMovie(capturedMovieId);
+        loadShowsForMovie(capturedMovieId, fromChat);
         
         // 8. Load Similar Movies asynchronously
         detailsView.getSimilarMoviesGridPanel().removeAll();
@@ -1120,11 +1057,20 @@ public class UserDashboardController {
     }
 
     private void loadShowsForMovie(int movieId) {
+        loadShowsForMovie(movieId, false);
+    }
+
+    private void loadShowsForMovie(int movieId, boolean fromChat) {
         new SwingWorker<java.util.List<Show>, Void>() {
             @Override
             protected java.util.List<Show> doInBackground() {
                 try {
-                    return showDAO.getShowsByMovie(movieId);
+                    List<Show> shows = showDAO.getShowsByMovie(movieId);
+                    if (!fromChat) return shows;
+                    var now = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
+                    return shows.stream().filter(s -> "ACTIVE".equalsIgnoreCase(s.getStatus()))
+                            .filter(s -> s.getShowDate().atTime(s.getShowTime()).isAfter(now))
+                            .toList();
                 } catch (Exception ex) {
                     return new java.util.ArrayList<>();
                 }
@@ -1353,6 +1299,7 @@ public class UserDashboardController {
                 "Confirm Logout", JOptionPane.YES_NO_OPTION);
 
         if (confirm == JOptionPane.YES_OPTION) {
+            chat.close();
             UserSession.getInstance().clearSession();
             view.dispose();
 

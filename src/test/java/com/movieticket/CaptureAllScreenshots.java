@@ -744,15 +744,7 @@ public class CaptureAllScreenshots {
                 movieDAO.getMovieById(1).ifPresent(aiMovies::add);
                 movieDAO.getMovieById(2).ifPresent(aiMovies::add);
                 movieDAO.getMovieById(42).ifPresent(aiMovies::add);
-                if (assistantView.getMoviesGridPanel() != null) {
-                    assistantView.getMoviesGridPanel().removeAll();
-                    for (Movie m : aiMovies) {
-                        MovieCardPanel card = new MovieCardPanel(m);
-                        assistantView.getMoviesGridPanel().add(card);
-                    }
-                    assistantView.getMoviesGridPanel().revalidate();
-                    assistantView.getMoviesGridPanel().repaint();
-                }
+                assistantView.showMovies(aiMovies, null);
                 frame.validate();
                 frame.repaint();
                 File f48 = new File(BASE_DIR + "/08_AI_Features/48_AI_Recommendation_Results.png");

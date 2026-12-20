@@ -22,6 +22,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@org.junit.jupiter.api.Tag("liveCatalog")
 public class MovieDiscoveryAndSectionsTest {
 
     private static MovieDAO movieDAO;

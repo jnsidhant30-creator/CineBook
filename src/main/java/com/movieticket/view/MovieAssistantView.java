@@ -1,193 +1,289 @@
 package com.movieticket.view;
 
-import com.movieticket.util.CineBookTheme;
-import com.movieticket.util.ThemeManager;
-
+import com.movieticket.model.Movie;
+import com.movieticket.service.AiConciergeService;
+import com.movieticket.util.*;
+import com.movieticket.view.components.ResponsiveGridPanel;
+import com.movieticket.view.components.WrapLayout;
+import org.kordamp.ikonli.fontawesome5.FontAwesomeSolid;
+import org.kordamp.ikonli.swing.FontIcon;
 import javax.swing.*;
-import javax.swing.border.CompoundBorder;
 import javax.swing.border.EmptyBorder;
-import javax.swing.text.html.HTMLEditorKit;
-import javax.swing.text.html.StyleSheet;
+import javax.swing.text.DefaultCaret;
 import java.awt.*;
+import java.awt.datatransfer.StringSelection;
+import java.util.List;
+import java.util.concurrent.*;
+import java.util.function.*;
 
+/** Plain text only. The only actionable content is a local Movie object. */
 public class MovieAssistantView extends JPanel {
-
-    private final JEditorPane chatPane;
-    private final StringBuilder chatHtml;
-    private final JTextField inputField;
-    private final JButton askButton;
-    private final JButton clearButton;
-    private final JLabel loadingIndicator;
-    private com.movieticket.view.components.ResponsiveGridPanel moviesGridPanel;
+    private final JTextField input = new JTextField() {
+        @Override public void updateUI() {
+            super.updateUI();
+            setBackground(CineBookTheme.BG_INPUT);
+            setForeground(CineBookTheme.TEXT_PRIMARY);
+            setCaretColor(CineBookTheme.TEXT_PRIMARY);
+        }
+    };
+    private final JButton send = new JButton("Send");
+    private final JButton clear = new JButton("Clear chat");
+    private final JButton stop = new JButton("Stop");
+    private final JButton retry = new JButton("Retry");
+    private final JLabel status = new JLabel();
+    private final ResponsiveGridPanel feed = new ResponsiveGridPanel(null);
+    private final JScrollPane scroll = new JScrollPane(feed, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+            JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    private final JPanel suggestions = panel(new WrapLayout(FlowLayout.LEADING, 6, 4));
+    private final ThreadPoolExecutor images = new ThreadPoolExecutor(0, 2, 15, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(8), Thread.ofPlatform().daemon().name("chat-poster-",0).factory(),
+            (task, pool) -> { if (task instanceof Future<?> future) future.cancel(false); });
+    private final List<Future<?>> posters = new java.util.ArrayList<>();
+    private Consumer<Movie> details, book;
+    private BiConsumer<Movie,String> trailer;
 
     public MovieAssistantView() {
-        setLayout(new BorderLayout());
-        setOpaque(false);
-        setBorder(new EmptyBorder(30, 40, 30, 40));
+        super(new BorderLayout(0,10));
+        setBorder(new EmptyBorder(18,22,16,22));
+        JPanel head = panel(new BorderLayout(10,0));
+        JLabel title = new JLabel("CineBook AI Assistant");
+        title.setFont(ThemeManager.getFont(Font.BOLD, 22));
+        title.setIcon(FontIcon.of(FontAwesomeSolid.ROBOT, 21, CineBookTheme.ACCENT_PURPLE));
+        title.setIconTextGap(10);
+        head.add(title);
+        head.add(clear, BorderLayout.EAST);
+        add(head, BorderLayout.NORTH);
 
-        // Header
-        JPanel headerPanel = new JPanel(new BorderLayout());
-        headerPanel.setOpaque(false);
-        
-        JLabel titleLabel = new JLabel("CineBook AI Assistant");
-        titleLabel.setFont(ThemeManager.getFont(Font.BOLD, 26));
-        titleLabel.setForeground(CineBookTheme.TEXT_PRIMARY);
-
-        JLabel subtitleLabel = new JLabel("Ask about movie recommendations from our catalog.");
-        subtitleLabel.setFont(ThemeManager.getSmallFont());
-        subtitleLabel.setForeground(CineBookTheme.TEXT_MUTED);
-
-        JPanel titleBox = new JPanel();
-        titleBox.setLayout(new BoxLayout(titleBox, BoxLayout.Y_AXIS));
-        titleBox.setOpaque(false);
-        titleBox.add(titleLabel);
-        titleBox.add(subtitleLabel);
-
-        headerPanel.add(titleBox, BorderLayout.WEST);
-
-        clearButton = new JButton("Clear Chat");
-        ThemeManager.styleSecondaryButton(clearButton);
-        headerPanel.add(clearButton, BorderLayout.EAST);
-
-        add(headerPanel, BorderLayout.NORTH);
-
-        // Chat Area
-        chatPane = new JEditorPane();
-        chatPane.setEditable(false);
-        chatPane.setContentType("text/html");
-        chatPane.setOpaque(true);
-        chatPane.setBackground(CineBookTheme.BG_CARD);
-
-        HTMLEditorKit kit = new HTMLEditorKit();
-        StyleSheet styleSheet = kit.getStyleSheet();
-        
-        // Match CineBookTheme colors
-        String css = "body { font-family: sans-serif; font-size: 13px; color: #E0E0E0; margin: 15px; background-color: #1E1E1E; } " +
-                     "a { color: #64B5F6; text-decoration: none; font-weight: bold; } " +
-                     "a:hover { text-decoration: underline; } " +
-                     "b, strong { color: #FFFFFF; }";
-        styleSheet.addRule(css);
-        chatPane.setEditorKit(kit);
-        
-        chatHtml = new StringBuilder();
-
-        appendMessage("AI", "Hello! I am your CineBook AI Assistant. What kind of movie are you looking for?");
-
-        JScrollPane scrollPane = new JScrollPane(chatPane);
-        scrollPane.setBorder(BorderFactory.createLineBorder(CineBookTheme.BORDER_COLOR));
-        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
-        scrollPane.setOpaque(false);
-        scrollPane.getViewport().setOpaque(false);
-        scrollPane.setPreferredSize(new Dimension(100, 200));
-        
-        // Movie grid for AI Concierge
-        moviesGridPanel = new com.movieticket.view.components.ResponsiveGridPanel();
-        
-        JPanel centerPanel = new JPanel(new BorderLayout());
-        centerPanel.setOpaque(false);
-        centerPanel.setBorder(new EmptyBorder(20, 0, 20, 0));
-        centerPanel.add(scrollPane, BorderLayout.NORTH);
-        
-        JScrollPane gridScrollPane = new JScrollPane(moviesGridPanel);
-        gridScrollPane.setOpaque(false);
-        gridScrollPane.getViewport().setOpaque(false);
-        gridScrollPane.setBorder(null);
-        gridScrollPane.getVerticalScrollBar().setUnitIncrement(16);
-        centerPanel.add(gridScrollPane, BorderLayout.CENTER);
-        
-        add(centerPanel, BorderLayout.CENTER);
-
-        // Input Area
-        JPanel inputPanel = new JPanel(new BorderLayout(10, 0));
-        inputPanel.setOpaque(false);
-
-        inputField = new JTextField();
-        ThemeManager.styleTextField(inputField);
-        inputField.setPreferredSize(new Dimension(0, 45));
-        inputField.putClientProperty("JTextField.placeholderText", "Ask for a recommendation (e.g. 'I want a sci-fi movie')...");
-        
-        askButton = new JButton("Ask");
-        ThemeManager.stylePrimaryButton(askButton);
-        askButton.setPreferredSize(new Dimension(100, 45));
-
-        loadingIndicator = new JLabel(" Thinking...");
-        loadingIndicator.setForeground(CineBookTheme.TEXT_MUTED);
-        loadingIndicator.setFont(ThemeManager.getLabelFont());
-        loadingIndicator.setVisible(false);
-
-        JPanel actionPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        actionPanel.setOpaque(false);
-        actionPanel.add(loadingIndicator);
-        actionPanel.add(askButton);
-
-        inputPanel.add(inputField, BorderLayout.CENTER);
-        inputPanel.add(actionPanel, BorderLayout.EAST);
-
-        add(inputPanel, BorderLayout.SOUTH);
+        feed.setLayout(new BoxLayout(feed, BoxLayout.Y_AXIS));
+        feed.setBorder(new EmptyBorder(4,4,4,4));
+        scroll.setBorder(null);
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        scroll.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override public void componentResized(java.awt.event.ComponentEvent e) {
+                for (Component c : feed.getComponents()) c.invalidate();
+                feed.revalidate();
+            }
+        });
+        add(scroll);
+        for (String prompt : List.of("Suggest an action movie", "Shows today", "My CinePoints", "Active coupons", "How to book?")) {
+            JButton button = new JButton(prompt);
+            button.addActionListener(e -> { if (send.isEnabled()) { input.setText(prompt); input.postActionEvent(); } });
+            suggestions.add(button);
+        }
+        JPanel bottom = panel(new BorderLayout(0,6));
+        JPanel bar = panel(new BorderLayout());
+        JPanel controls = panel(new FlowLayout(FlowLayout.RIGHT,4,0));
+        controls.add(stop);
+        controls.add(retry);
+        bar.add(status);
+        bar.add(controls,BorderLayout.EAST);
+        bottom.add(bar,BorderLayout.NORTH);
+        JPanel compose = panel(new BorderLayout(10,0));
+        input.setFont(new Font(Font.DIALOG,Font.PLAIN,15));
+        input.setPreferredSize(new Dimension(0,43));
+        input.putClientProperty("JTextField.placeholderText","Ask about movies, tickets or rewards...");
+        send.setIcon(FontIcon.of(FontAwesomeSolid.PAPER_PLANE,14,Color.WHITE));
+        ThemeManager.stylePrimaryButton(send);
+        send.setForeground(Color.WHITE);
+        compose.add(input);
+        compose.add(send,BorderLayout.EAST);
+        bottom.add(compose);
+        add(bottom,BorderLayout.SOUTH);
+        clearChat();
     }
 
-    public void appendMessage(String sender, String message) {
-        // Basic Markdown parsing for links: [Title](movie:ID) -> <a href="movie:ID">Title</a>
-        // And bold: **text** -> <b>text</b>
-        String htmlMessage = message
-                .replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;")
-                .replace("\n", "<br>");
-                
-        // Convert Markdown links back to HTML (safely, since we just escaped HTML tags above)
-        // using simple regex replacement
-        htmlMessage = htmlMessage.replaceAll("\\[(.*?)\\]\\((movie:[^)]+)\\)", "<a href=\"$2\">$1</a>");
-        htmlMessage = htmlMessage.replaceAll("\\*\\*(.*?)\\*\\*", "<b>$1</b>");
+    @Override public void updateUI() {
+        super.updateUI();
+        setBackground(CineBookTheme.BG_PRIMARY);
+    }
 
-        String formatted = "<b>" + sender + ":</b> " + htmlMessage + "<br><br>";
-        chatHtml.append(formatted);
-        chatPane.setText("<html><body>" + chatHtml.toString() + "</body></html>");
-        
-        // Scroll to bottom
+    public void onMovie(Consumer<Movie> details, BiConsumer<Movie,String> trailer, Consumer<Movie> book) {
+        this.details = details;
+        this.trailer = trailer;
+        this.book = book;
+    }
+
+    private static JPanel panel(LayoutManager layout) {
+        JPanel p = new JPanel(layout);
+        p.setOpaque(false);
+        return p;
+    }
+
+    private JTextArea text(String value, int size, boolean bold) {
+        JTextArea area = new JTextArea(value) {
+            @Override public Dimension getPreferredSize() {
+                int width = Math.max(120, Math.min(850, scroll.getViewport().getWidth() - 100));
+                if (getWidth() > 0) width = Math.min(width, getWidth());
+                var root = getUI().getRootView(this);
+                root.setSize(width, Integer.MAX_VALUE);
+                return new Dimension(width, (int)Math.ceil(root.getPreferredSpan(javax.swing.text.View.Y_AXIS)) + 5);
+            }
+        };
+        area.setEditable(false);
+        area.setOpaque(false);
+        area.setBorder(null);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setFont(new Font(Font.DIALOG, bold ? Font.BOLD : Font.PLAIN, size));
+        ((DefaultCaret)area.getCaret()).setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
+        return area;
+    }
+
+    private JPanel bubble(boolean user) {
+        JPanel bubble = new JPanel(new BorderLayout(12,6)) {
+            @Override public void updateUI() {
+                super.updateUI();
+                setBackground(user ? CineBookTheme.BG_CARD_HOVER : CineBookTheme.BG_CARD);
+            }
+            @Override public Dimension getMaximumSize() {
+                return new Dimension(user ? 640 : 900, getPreferredSize().height);
+            }
+        };
+        bubble.setAlignmentX(user ? RIGHT_ALIGNMENT : LEFT_ALIGNMENT);
+        bubble.setBorder(new EmptyBorder(12,16,12,16));
+        return bubble;
+    }
+
+    private void addRow(JPanel card, boolean right) {
+        JPanel row = new JPanel(null) {
+            private int width() { return Math.max(180, Math.min(right ? 640 : 900, scroll.getViewport().getWidth()-16)); }
+            @Override public Dimension getPreferredSize() {
+                card.setSize(width(), card.getHeight());
+                card.doLayout();
+                return new Dimension(width(), card.getPreferredSize().height+10);
+            }
+            @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE,getPreferredSize().height); }
+            @Override public void doLayout() {
+                card.setBounds(right ? Math.max(0,getWidth()-width()) : 0,0,width(),getHeight()-10);
+                card.doLayout();
+            }
+        };
+        row.setOpaque(false);
+        row.add(card);
+        feed.add(row);
+        while (feed.getComponentCount() > 30) feed.remove(0);
+        feed.revalidate();
+        feed.repaint();
         SwingUtilities.invokeLater(() -> {
-            JScrollBar vertical = ((JScrollPane) chatPane.getParent().getParent()).getVerticalScrollBar();
-            vertical.setValue(vertical.getMaximum());
+            JScrollBar bar = scroll.getVerticalScrollBar();
+            bar.setValue(bar.getMaximum());
         });
     }
 
+    public void appendMessage(String sender, String message) {
+        appendMessage(sender, message, message);
+    }
+
+    private void appendMessage(String sender, String message, String clipboard) {
+        boolean user = "You".equals(sender);
+        if (suggestions.getParent() != null) {
+            suggestions.getParent().remove(suggestions);
+            feed.removeAll();
+        }
+        JPanel bubble = bubble(user);
+        JPanel top = panel(new BorderLayout());
+        JLabel name = new JLabel(sender);
+        name.setFont(ThemeManager.getFont(Font.BOLD,13));
+        top.add(name);
+        if (!user) {
+            JButton copy = new JButton("Copy");
+            copy.addActionListener(e -> {
+                try {
+                    Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(clipboard), null);
+                    copy.setText("Copied");
+                } catch (IllegalStateException | SecurityException ex) { copy.setText("Clipboard busy"); }
+            });
+            top.add(copy, BorderLayout.EAST);
+        }
+        bubble.add(top,BorderLayout.NORTH);
+        bubble.add(text(message,15,false));
+        addRow(bubble,user);
+    }
+
+    public void display(AiConciergeService.Answer answer) {
+        StringBuilder copy = new StringBuilder(answer.text());
+        for (Movie m : answer.movies()) copy.append("\n").append(m.getTitle()).append(" • ").append(AiConciergeService.summary(m));
+        appendMessage("CineBook", answer.text(), copy.toString());
+        showMovies(answer.movies(),answer.trailer());
+        finish(answer.status(),answer.retry());
+    }
+
+    public void showMovies(List<Movie> movies, String key) {
+        posters.removeIf(Future::isDone);
+        for (Movie movie : movies) {
+            JPanel card = bubble(false);
+            JLabel image = new JLabel(FontIcon.of(FontAwesomeSolid.FILM,24,CineBookTheme.ACCENT_PURPLE));
+            image.setPreferredSize(new Dimension(64,96));
+            card.add(image,BorderLayout.WEST);
+            JPanel body = panel(new BorderLayout(0,4));
+            body.add(text(movie.getTitle(),16,true),BorderLayout.NORTH);
+            body.add(text(AiConciergeService.summary(movie),13,false));
+            JPanel actions = panel(new WrapLayout(FlowLayout.LEADING,4,2));
+            JButton more = new JButton("View Movie Details");
+            more.addActionListener(e -> details.accept(movie));
+            JButton play = new JButton("Watch Trailer");
+            play.addActionListener(e -> trailer.accept(movie,key));
+            JButton tickets = new JButton("Book Now");
+            tickets.setEnabled(!movie.isUpcoming());
+            tickets.addActionListener(e -> book.accept(movie));
+            actions.add(more);
+            actions.add(play);
+            actions.add(tickets);
+            body.add(actions,BorderLayout.SOUTH);
+            card.add(body);
+            addRow(card,false);
+            posters.add(images.submit(() -> {
+                String path = movie.getTmdbPosterPath();
+                String url = movie.getPosterUrl();
+                if (path != null && path.matches("/[a-zA-Z0-9_-]+\\.(jpg|png|webp)"))
+                    url = "https://image.tmdb.org/t/p/w154" + path;
+                if (url == null || !url.matches("https://(image\\.tmdb\\.org|m\\.media-amazon\\.com)/[\\w./@_-]+")) return;
+                Image poster = ImageLoader.loadImage(url,64,96);
+                if (poster != null && !Thread.currentThread().isInterrupted()) SwingUtilities.invokeLater(() -> {
+                    if (SwingUtilities.isDescendingFrom(image,feed)) image.setIcon(new ImageIcon(poster));
+                });
+            }));
+        }
+    }
+
     public void clearChat() {
-        chatHtml.setLength(0);
-        chatPane.setText("");
-        appendMessage("AI", "Hello! I am your CineBook AI Assistant. What kind of movie are you looking for?");
+        posters.forEach(f -> f.cancel(true));
+        posters.clear();
+        images.purge();
+        feed.removeAll();
+        input.setText("");
+        JPanel welcome = bubble(false);
+        welcome.add(text("What would you like to watch?",21,true),BorderLayout.NORTH);
+        welcome.add(text("Search the catalog in English, Hindi or Hinglish. I can check shows and rewards. Only you can confirm a booking.",15,false));
+        welcome.add(suggestions,BorderLayout.SOUTH);
+        addRow(welcome,false);
+        finish("CineBook • Local ready",false);
     }
 
-    public void setLoading(boolean loading) {
-        loadingIndicator.setVisible(loading);
-        askButton.setEnabled(!loading);
-        inputField.setEnabled(!loading);
+    public void loading() {
+        send.setEnabled(false);
+        stop.setVisible(true);
+        retry.setVisible(false);
+        status.setText("Checking CineBook...");
     }
 
-    public String getInputValue() {
-        return inputField.getText().trim();
+    public void finish(String message, boolean failed) {
+        send.setEnabled(true);
+        stop.setVisible(false);
+        retry.setVisible(failed);
+        status.setText(message);
     }
 
-    public void clearInput() {
-        inputField.setText("");
+    public void close() {
+        clearChat();
+        images.shutdownNow();
     }
 
-    public com.movieticket.view.components.ResponsiveGridPanel getMoviesGridPanel() {
-        return moviesGridPanel;
-    }
-
-    public JButton getAskButton() {
-        return askButton;
-    }
-
-    public JButton getClearButton() {
-        return clearButton;
-    }
-    
-    public JTextField getInputField() {
-        return inputField;
-    }
-    
-    public JEditorPane getChatPane() {
-        return chatPane;
-    }
+    public JButton getAskButton() { return send; }
+    public JButton getClearButton() { return clear; }
+    public JButton getStopButton() { return stop; }
+    public JButton getRetryButton() { return retry; }
+    public JTextField getInputField() { return input; }
+    public String getStatus() { return status.getText(); }
 }

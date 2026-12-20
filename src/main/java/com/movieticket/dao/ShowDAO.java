@@ -260,7 +260,7 @@ public class ShowDAO {
         }
     }
 
-    private Show mapResultSetToShow(ResultSet rs) throws SQLException {
+    Show mapResultSetToShow(ResultSet rs) throws SQLException {
         Show show = new Show(
                 rs.getInt("show_id"),
                 rs.getInt("movie_id"),

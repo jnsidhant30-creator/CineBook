@@ -12,11 +12,11 @@ public class KieApiTest {
             System.err.println("TEST FAILED: KIE_API_KEY environment variable is not set.");
             return;
         }
-        System.out.println("KIE_API_KEY environment variable is detected (length: " + apiKey.length() + ").");
+
         
         KieApiService kieApiService = new KieApiService();
         System.out.println("Sending test request to KIE API...");
-        String result = kieApiService.testCreditEndpoint();
+        String result = kieApiService.testChatEndpoint();
         
         System.out.println("\n--- KIE API Response ---");
         System.out.println(result);

@@ -183,7 +183,7 @@ public class CouponDAO {
         return false;
     }
 
-    private Coupon mapResultSetToCoupon(ResultSet rs) throws SQLException {
+    Coupon mapResultSetToCoupon(ResultSet rs) throws SQLException {
         Coupon c = new Coupon();
         c.setId(rs.getInt("id"));
         c.setCode(rs.getString("code"));

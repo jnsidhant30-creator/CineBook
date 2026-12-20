@@ -44,6 +44,10 @@ public class CouponService {
         }
 
         Coupon coupon = optCoupon.get();
+        return validate(coupon, bookingAmount, () -> couponDAO.getUserCouponUsageCount(coupon.getId(), userId));
+    }
+
+    public CouponValidationResult validate(Coupon coupon, BigDecimal bookingAmount, java.util.function.IntSupplier usage) {
 
         if (!coupon.isActive()) {
             return new CouponValidationResult(false, "This coupon is currently inactive.", null);
@@ -67,7 +71,7 @@ public class CouponService {
         }
 
         if (coupon.getPerUserLimit() != null) {
-            int userUsage = couponDAO.getUserCouponUsageCount(coupon.getId(), userId);
+            int userUsage = usage.getAsInt();
             if (userUsage >= coupon.getPerUserLimit()) {
                 return new CouponValidationResult(false, "You have already used this coupon the maximum allowed times.", null);
             }

@@ -16,6 +16,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@org.junit.jupiter.api.Tag("catalogMaintenance")
 public class RemoveMoviesWithoutPostersTest {
 
     @Test

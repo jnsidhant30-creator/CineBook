@@ -8,7 +8,7 @@ import com.movieticket.model.User;
  */
 public class UserSession {
     private static UserSession instance;
-    private User currentUser;
+    private volatile User currentUser;
 
     private UserSession() {}
 

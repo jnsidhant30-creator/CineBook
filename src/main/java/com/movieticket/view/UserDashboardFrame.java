@@ -67,7 +67,7 @@ public class UserDashboardFrame extends JFrame {
         int targetHeight = Math.min(900, maxBounds.height);
         
         setSize(targetWidth, targetHeight);
-        setMinimumSize(new Dimension(1280, 720));
+        setMinimumSize(new Dimension(Math.min(980, targetWidth), Math.min(640, targetHeight)));
         setLocationRelativeTo(null);
         ThemeManager.applyWindowIcon(this);
 
@@ -213,8 +213,9 @@ public class UserDashboardFrame extends JFrame {
         sidebarPanel.add(Box.createVerticalGlue());
         
         // Theme Switcher
-        JPanel themePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 20, 10));
+        JPanel themePanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 6));
         themePanel.setOpaque(false);
+        themePanel.setMaximumSize(new Dimension(190, 46));
         JLabel themeLabel = new JLabel(FontIcon.of(FontAwesomeSolid.ADJUST, 16, CineBookTheme.TEXT_MUTED));
         themeComboBox = new JComboBox<>(CineBookTheme.ThemeType.values());
         ThemeManager.styleComboBox(themeComboBox);
@@ -225,7 +226,12 @@ public class UserDashboardFrame extends JFrame {
         themeComboBox.addActionListener(e -> {
             CineBookTheme.ThemeType selected = (CineBookTheme.ThemeType) themeComboBox.getSelectedItem();
             if (selected != null) {
-                CineBookTheme.setTheme(selected);
+                // Finish JComboBox keyboard processing before replacing its UI delegate.
+                SwingUtilities.invokeLater(() -> {
+                    if (themeComboBox.getSelectedItem() == selected && CineBookTheme.getCurrentTheme() != selected) {
+                        CineBookTheme.setTheme(selected);
+                    }
+                });
             }
         });
         themePanel.add(themeLabel);
@@ -274,6 +280,7 @@ public class UserDashboardFrame extends JFrame {
 
     private JButton createSidebarButton(String text, String key, Ikon iconCode) {
         JButton button = new JButton(text);
+        button.setAlignmentX(Component.CENTER_ALIGNMENT);
         button.setMaximumSize(new Dimension(180, 44));
         button.setFont(ThemeManager.getLabelFont());
         button.setForeground(CineBookTheme.TEXT_MUTED);

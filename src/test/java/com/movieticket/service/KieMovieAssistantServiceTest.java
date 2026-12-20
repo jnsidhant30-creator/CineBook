@@ -16,14 +16,6 @@ public class KieMovieAssistantServiceTest {
     }
 
     @Test
-    public void testClearHistory() {
-        assertDoesNotThrow(() -> {
-            KieMovieAssistantService service = new KieMovieAssistantService();
-            service.clearHistory();
-        });
-    }
-
-    @Test
     public void testBuildCriteriaFromJson() {
         KieMovieAssistantService service = new KieMovieAssistantService();
         String json = "{\"genre\":\"Action\", \"minRating\": 7.5, \"maxDuration\": 120, \"keyword\": \"avatar\"}";

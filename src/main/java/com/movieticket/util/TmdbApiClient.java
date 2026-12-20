@@ -100,18 +100,21 @@ public class TmdbApiClient {
                     throw new TmdbException("TMDB API Error: Resource not found (404).");
                 } else if (statusCode == 429) {
                     if (attempts < 2) {
-                        try { Thread.sleep(600); } catch (InterruptedException ignored) {}
+                        try { Thread.sleep(600); } catch (InterruptedException cancelled) { Thread.currentThread().interrupt(); throw new TmdbException("Cancelled"); }
                         continue;
                     }
                     throw new TmdbException("TMDB API Error: Rate limit exceeded (429). Please try again later.");
                 } else {
                     throw new TmdbException("TMDB API Error: Unexpected status code " + statusCode + ".");
                 }
+            } catch (InterruptedException cancelled) {
+                Thread.currentThread().interrupt();
+                throw new TmdbException("Cancelled");
             } catch (TmdbException e) {
                 throw e;
             } catch (Exception e) {
                 if (attempts < 2) {
-                    try { Thread.sleep(300); } catch (InterruptedException ignored) {}
+                    try { Thread.sleep(300); } catch (InterruptedException cancelled) { Thread.currentThread().interrupt(); throw new TmdbException("Cancelled"); }
                     continue;
                 }
                 String safeMsg = e.getMessage() != null ? e.getMessage().replaceAll("api_key=[^&\\s]+", "api_key=***") : "Unknown network error";

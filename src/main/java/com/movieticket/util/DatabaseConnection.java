@@ -30,6 +30,14 @@ public class DatabaseConnection {
     }
 
     public static Connection getConnection() throws SQLException {
+        return connect(false);
+    }
+
+    public static Connection getAssistantConnection() throws SQLException {
+        return connect(true);
+    }
+
+    private static Connection connect(boolean bounded) throws SQLException {
         String url = properties.getProperty("db.url");
         String user = properties.getProperty("db.username");
         String password = properties.getProperty("db.password");
@@ -39,7 +47,13 @@ public class DatabaseConnection {
         }
 
         try {
-            return DriverManager.getConnection(url, user, password);
+            if (!bounded) return DriverManager.getConnection(url, user, password);
+            Properties connection = new Properties();
+            connection.setProperty("user", user);
+            connection.setProperty("password", password);
+            connection.setProperty("connectTimeout", "4000");
+            connection.setProperty("socketTimeout", "15000");
+            return DriverManager.getConnection(url, connection);
         } catch (SQLException e) {
             System.err.println("Unable to connect to the MySQL database. Please check the database server and configuration.");
             throw e;

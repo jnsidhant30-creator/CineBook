@@ -57,7 +57,10 @@ public class Main {
         // Seed 2026 Movies asynchronously to avoid blocking the GUI
         new Thread(() -> {
             try {
-                com.movieticket.util.DatabaseSeeder.seed2026Movies();
+                if (!Boolean.parseBoolean(System.getenv("CINEBOOK_SKIP_STARTUP_SYNC"))
+                        && new com.movieticket.dao.MovieDAO().countMovies() == 0) {
+                    com.movieticket.util.DatabaseSeeder.seed2026Movies();
+                }
             } catch (Throwable t) {
                 try (java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.FileWriter("C:\\NSP\\MovieTicketManagementSystem\\crash.log", true))) {
                     pw.println("Error in seed thread at " + java.time.LocalDateTime.now() + ":");
