@@ -29,6 +29,7 @@ public class MovieDAO {
             stmt.setDate(6, movie.getReleaseDate());
 
             int affectedRows = stmt.executeUpdate();
+            if (affectedRows > 0) com.movieticket.util.RecommendationService.catalogChanged();
             if (affectedRows > 0) {
                 try (ResultSet rs = stmt.getGeneratedKeys()) {
                     if (rs.next()) {
@@ -255,7 +256,9 @@ public class MovieDAO {
             stmt.setBigDecimal(5, movie.getRating());
             stmt.setInt(6, movie.getMovieId());
 
-            return stmt.executeUpdate() > 0;
+            boolean changed = stmt.executeUpdate() > 0;
+            if (changed) com.movieticket.util.RecommendationService.catalogChanged();
+            return changed;
         } catch (SQLException e) {
             System.err.println("[MovieDAO] Error updating movie: " + e.getMessage());
             return false;
@@ -268,7 +271,9 @@ public class MovieDAO {
              PreparedStatement stmt = conn.prepareStatement(sql)) {
 
             stmt.setInt(1, movieId);
-            return stmt.executeUpdate() > 0;
+            boolean changed = stmt.executeUpdate() > 0;
+            if (changed) com.movieticket.util.RecommendationService.catalogChanged();
+            return changed;
         } catch (SQLException e) {
             System.err.println("[MovieDAO] Error deleting movie: " + e.getMessage());
             return false;
@@ -443,18 +448,12 @@ public class MovieDAO {
     }
 
     public java.util.Set<Integer> getMovieIdsWithShows() {
-        java.util.Set<Integer> movieIds = new java.util.HashSet<>();
-        String sql = "SELECT DISTINCT movie_id FROM shows";
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql);
-             ResultSet rs = stmt.executeQuery()) {
-            while (rs.next()) {
-                movieIds.add(rs.getInt("movie_id"));
-            }
-        } catch (SQLException e) {
-            System.err.println("[MovieDAO] Error fetching movie IDs with shows: " + e.getMessage());
+        try {
+            return new RecommendationDAO().available();
+        } catch (SQLException unavailable) {
+            System.err.println("[MovieDAO] Could not verify show availability.");
+            return java.util.Set.of();
         }
-        return movieIds;
     }
 
     public int countMovies() throws SQLException {
@@ -521,6 +520,7 @@ public class MovieDAO {
             stmt.setString(8, posterUrl);
 
             int affectedRows = stmt.executeUpdate();
+            if (affectedRows > 0) com.movieticket.util.RecommendationService.catalogChanged();
             if (affectedRows > 0) {
                 try (ResultSet rs = stmt.getGeneratedKeys()) {
                     if (rs.next()) {
@@ -561,7 +561,9 @@ public class MovieDAO {
             stmt.setString(6, posterUrl);
             stmt.setInt(7, movie.getMovieId());
 
-            return stmt.executeUpdate() > 0;
+            boolean changed = stmt.executeUpdate() > 0;
+            if (changed) com.movieticket.util.RecommendationService.catalogChanged();
+            return changed;
         } catch (SQLException e) {
             System.err.println("[MovieDAO] Error updating OMDb metadata: " + e.getMessage());
             return false;
@@ -611,6 +613,7 @@ public class MovieDAO {
             stmt.setString(9, backdropPath);
 
             int affectedRows = stmt.executeUpdate();
+            if (affectedRows > 0) com.movieticket.util.RecommendationService.catalogChanged();
             if (affectedRows > 0) {
                 try (ResultSet rs = stmt.getGeneratedKeys()) {
                     if (rs.next()) {
@@ -653,7 +656,9 @@ public class MovieDAO {
             stmt.setBigDecimal(10, popularity);
             stmt.setInt(11, movieId);
 
-            return stmt.executeUpdate() > 0;
+            boolean changed = stmt.executeUpdate() > 0;
+            if (changed) com.movieticket.util.RecommendationService.catalogChanged();
+            return changed;
         } catch (SQLException e) {
             System.err.println("[MovieDAO] Error updating TMDB metadata: " + e.getMessage());
             return false;
@@ -738,7 +743,7 @@ public class MovieDAO {
                 stmt.setString(8, formattedLanguage);
                 stmt.setString(9, genre);
                 stmt.setInt(10, movieId);
-                stmt.executeUpdate();
+                if (stmt.executeUpdate() > 0) com.movieticket.util.RecommendationService.catalogChanged();
             } catch (SQLException e) {
                 System.err.println("[MovieDAO] Error updating existing movie from TMDB: " + e.getMessage());
             }
@@ -764,6 +769,7 @@ public class MovieDAO {
                 stmt.setString(13, tmdb.getImdbId());
 
                 int affected = stmt.executeUpdate();
+                if (affected > 0) com.movieticket.util.RecommendationService.catalogChanged();
                 if (affected > 0) {
                     try (ResultSet rs = stmt.getGeneratedKeys()) {
                         if (rs.next()) {

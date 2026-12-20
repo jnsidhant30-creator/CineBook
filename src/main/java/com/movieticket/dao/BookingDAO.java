@@ -24,6 +24,7 @@ public class BookingDAO {
             stmt.setString(5, booking.getStatus());
 
             int affectedRows = stmt.executeUpdate();
+            if (affectedRows > 0) com.movieticket.util.RecommendationService.catalogChanged();
             if (affectedRows > 0) {
                 try (ResultSet rs = stmt.getGeneratedKeys()) {
                     if (rs.next()) {
@@ -134,7 +135,9 @@ public class BookingDAO {
             stmt.setString(1, status);
             stmt.setInt(2, bookingId);
 
-            return stmt.executeUpdate() > 0;
+            boolean changed = stmt.executeUpdate() > 0;
+            if (changed) com.movieticket.util.RecommendationService.catalogChanged();
+            return changed;
         } catch (SQLException e) {
             e.printStackTrace();
             return false;
@@ -284,6 +287,7 @@ public class BookingDAO {
 
             // 4. Commit Transaction
             conn.commit();
+            com.movieticket.util.RecommendationService.catalogChanged();
             return generatedBookingId;
 
         } catch (SQLException e) {
@@ -387,6 +391,7 @@ public class BookingDAO {
 
             // 4. Commit Transaction
             conn.commit();
+            com.movieticket.util.RecommendationService.catalogChanged();
             return generatedBookingId;
 
         } catch (SQLException e) {

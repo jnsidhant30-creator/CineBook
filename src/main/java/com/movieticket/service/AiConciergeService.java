@@ -3,6 +3,8 @@ package com.movieticket.service;
 import com.movieticket.dao.*;
 import com.movieticket.model.*;
 import com.movieticket.util.UserSession;
+import com.movieticket.util.RecommendationService;
+import com.movieticket.model.RecommendationData.*;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -13,19 +15,24 @@ import static com.movieticket.service.AssistantQuery.Language.HI;
 
 /** One session per dashboard. The EDT commits context only for a still-current result. */
 public class AiConciergeService {
-    public record Answer(String text, List<Movie> movies, String status, boolean retry, String trailer) {
-        public Answer { movies = List.copyOf(movies); }
+    public record Answer(String text, List<Movie> movies, String status, boolean retry, String trailer, Set<Integer> available) {
+        public Answer { movies = List.copyOf(movies); available = Set.copyOf(available); }
+        public Answer(String text, List<Movie> movies, String status, boolean retry, String trailer) {
+            this(text,movies,status,retry,trailer,Set.of());
+        }
         public List<Integer> context() { return movies.stream().map(Movie::getMovieId).toList(); }
     }
 
     private final User owner = UserSession.getInstance().getCurrentUser();
+    private final RecommendationService engine;
     private final AssistantDAO db;
     private final KieMovieAssistantService ai;
     private final AssistantMetadata metadata;
     public AiConciergeService() {
-        this(new AssistantDAO(), new KieMovieAssistantService(), new AssistantMetadata());
+        this(new AssistantDAO(), new KieMovieAssistantService(), new AssistantMetadata(), RecommendationService.SHARED);
     }
-    AiConciergeService(AssistantDAO db, KieMovieAssistantService ai, AssistantMetadata metadata) {
+    AiConciergeService(AssistantDAO db, KieMovieAssistantService ai, AssistantMetadata metadata, RecommendationService engine) {
+        this.engine = engine;
         this.db = db;
         this.ai = ai;
         this.metadata = metadata;
@@ -42,7 +49,34 @@ public class AiConciergeService {
         Answer result;
         try {
             String direct = new AssistantAccounts(db).answer(query, owner.getUserId());
-            result = direct != null ? local(direct, List.of()) : movies(query, context);
+            if (direct!=null) result=local(direct,List.of());
+            else if (query.has("for me|meri pasand|मेरी पसंद|my booking history") && query.personalRequest()
+                    && !query.shows() && query.genreWithoutHistory()==null && query.language()==null && query.amount()==null
+                    && !query.has("similar|like|starring|directed|trailer|rating|family|watchlist|favorites")
+                    && !query.text().matches(".*[0-9].*")) {
+                var page=engine.page(owner,query.history() ? Category.HISTORY : Category.FOR_YOU,null);
+                var picks=page.items().stream().limit(3).toList();
+                String intro=page.offline() ? "Cached catalog only. Live availability cannot be confirmed."
+                        : query.lang().say("Recommended for you","आपके लिए सुझाव","Aapke liye suggestions");
+                if (!page.offline() && query.history() && page.profile().signals().stream()
+                        .noneMatch(s -> s.kind()==Kind.BOOKED || s.kind()==Kind.VERIFIED))
+                    intro=query.lang().say("No confirmed bookings yet. Here are catalog picks.",
+                            "अभी कोई कन्फर्म बुकिंग नहीं है। सूची से सुझाव", "Abhi koi confirmed booking nahi hai. Catalog se suggestions");
+                if (picks.isEmpty()) intro="No matching catalog movies yet.";
+                String reasons=picks.stream().map(r -> r.getMovie().getTitle()+" • "+r.getReason()).collect(Collectors.joining("\n"));
+                result=new Answer(intro+"\n"+reasons,picks.stream().map(RecommendedMovie::getMovie).toList(),
+                        page.offline() ? "Database unavailable" : "CineBook • Local",page.offline(),null,page.available());
+            } else {
+                result=movies(query,context);
+                if (!result.movies().isEmpty()) {
+                    try {
+                        result=new Answer(result.text(),result.movies(),result.status(),result.retry(),result.trailer(),engine.available(owner));
+                    } catch (SQLException offline) {
+                        result=new Answer(result.text()+"\nLive availability cannot be confirmed.",result.movies(),
+                                "Database unavailable",true,result.trailer());
+                    }
+                }
+            }
         } catch (SQLException e) {
             result = new Answer(query.lang().say("I couldn't check CineBook data. Please retry.",
                     "डेटा उपलब्ध नहीं है। फिर कोशिश करें।","Data nahi mila. Dobara try karein."), List.of(), "Database unavailable", true, null);
@@ -60,13 +94,16 @@ public class AiConciergeService {
     }
 
     static BigDecimal rating(Movie m) {
-        return m.getTmdbVoteAvg() != null && m.getTmdbVoteAvg().signum() > 0 ? m.getTmdbVoteAvg() : m.getRating();
+        BigDecimal tmdb=m.getTmdbVoteAvg();
+        if (tmdb!=null && tmdb.signum()>0 && tmdb.compareTo(BigDecimal.TEN)<=0) return tmdb;
+        BigDecimal local=m.getRating();
+        return local!=null && local.signum()>0 && local.compareTo(BigDecimal.TEN)<=0 ? local : null;
     }
 
     public static String summary(Movie m) {
         List<String> fields = new ArrayList<>();
         if (m.getGenre() != null) fields.add(m.getGenre());
-        if (m.getLanguage() != null) fields.add(MovieDAO.formatLanguage(m.getLanguage()));
+        if (m.getLanguage() != null && !m.getLanguage().isBlank()) fields.add(MovieDAO.formatLanguage(m.getLanguage()));
         if (m.getDuration() > 0) fields.add(m.getDuration() + " min");
         if (m.getReleaseDate() != null) fields.add(m.getReleaseDate().toString());
         if (rating(m) != null) fields.add((rating(m) == m.getTmdbVoteAvg() ? "TMDB " : "Rating ") + rating(m) + "/10");
@@ -81,15 +118,17 @@ public class AiConciergeService {
     }
 
     private static boolean matchesGenre(Movie m, String genre) {
+        if (genre==null) return true;
         String genres = norm(m.getGenre()).replace("sci fi", "science fiction");
         return genre == null || (" " + genres + " ").contains(" " + genre + " ");
     }
 
     private Answer movies(AssistantQuery q, List<Integer> context) throws SQLException, IOException, InterruptedException {
         var l = q.lang();
-        var catalog = db.catalog();
+        var catalog = engine.catalog().movies();
+        if (catalog.size() == 1200 && (q.has("similar|like") || !q.personal() && !q.has("suggest|recommend|trending"))) catalog = db.catalog();
         String words = norm(q.text());
-        String genre = q.genre();
+        String genre = q.genreWithoutHistory();
         String language = q.language();
         boolean top = q.has("highest|best rated|top rated|सबसे अच्छी|सबसे ज्यादा|sabse");
         boolean similar = q.has("similar|जैसी|जैसा|jaisi|jaisa") || q.has("movies? like|films? like|something like");
@@ -132,19 +171,18 @@ public class AiConciergeService {
             if (show && !trailer) return screenings(q, List.of(named), budget);
             return details(q, named, trailer, info);
         }
-        if (similar && (named == null || named.getGenre() == null))
+        if (similar && named == null)
             return local(l.say("Which movie should I match?", "किस फ़िल्म जैसी?", "Kis movie jaisi?"), List.of());
 
         final Movie reference = named;
-        final String filter = similar ? norm(reference.getGenre().split(",")[0]).replace("sci fi","science fiction") : genre;
+        final String filter = similar ? null : genre;
         final BigDecimal min = score == null ? null : new BigDecimal(score);
-        final boolean onlyPrevious = follow && top;
+        final boolean onlyPrevious = follow && top || q.has("recommended") && !previous.isEmpty();
         Comparator<Movie> order = Comparator.comparing(AiConciergeService::rating, Comparator.nullsLast(Comparator.reverseOrder()));
-        if (trending) order = Comparator.comparing(Movie::getTmdbPopularity, Comparator.nullsLast(Comparator.reverseOrder()));
+
         var matches = catalog.stream()
                 .filter(m -> !onlyPrevious || previous.contains(m.getMovieId()))
                 .filter(m -> reference == null || m.getMovieId() != reference.getMovieId())
-                .filter(m -> !trending || m.getTmdbPopularity() != null)
                 .filter(m -> !top || rating(m) != null)
                 .filter(m -> matchesGenre(m, filter))
                 .filter(m -> language == null || m.getLanguage()!=null && language.equalsIgnoreCase(MovieDAO.formatLanguage(m.getLanguage())))
@@ -152,11 +190,19 @@ public class AiConciergeService {
                 .filter(m -> min == null || rating(m)!=null && rating(m).compareTo(min)>=0)
                 .sorted(order).toList();
 
-        boolean recommend = q.has("suggest|recommend|recommendations?|suggestions?|good|best|something|बताना|सुझाओ|बताओ|अच्छी|दिखाओ|batao|dikhao");
+        boolean recommend = q.has("suggest|recommend|recommended|recommendations?|suggestions?|good|best|something|बताना|सुझाओ|बताओ|अच्छी|दिखाओ|batao|dikhao");
         if (filter == null && language == null && year == null && min == null && !family && person == null
-                && !top && !trending && !show && !recommend && !q.has("movies|films|फिल्में|फ़िल्में")) {
+                && !top && !similar && !trending && !show && !recommend && !q.personal() && !q.has("movies|films|फिल्में|फ़िल्में")) {
             String key = words.replaceFirst("^(search for|search|find|movie|about|tell me about|trailer of|trailer for) ", "");
             matches = matches.stream().filter(m -> !key.isBlank() && norm(m.getTitle()).contains(key)).toList();
+        }
+        List<RecommendedMovie> ranked = List.of();
+        boolean personal = q.personal() || q.has("for me|my taste|meri pasand|मेरी पसंद|recommended");
+        if ((recommend || similar || trending || personal) && !top) {
+            Category category = similar ? Category.SIMILAR : trending ? Category.TRENDING
+                    : q.history() ? Category.HISTORY : q.has("watch ?list|favou?rites?") ? Category.LIKED : Category.FOR_YOU;
+            ranked = engine.filtered(owner,matches,category,reference,genre==null && category==Category.FOR_YOU);
+            matches = ranked.stream().map(RecommendedMovie::getMovie).toList();
         }
         if (matches.isEmpty()) return local(l.say("No verified match. Try a movie title, genre, language or year.",
                 "मेल नहीं मिला। फ़िल्म, शैली, भाषा या साल लिखें।","Match nahi mila. Title, genre, language ya year batayein."), List.of());
@@ -170,13 +216,16 @@ public class AiConciergeService {
         }
         if (top) return local(l.say("Highest rated","सबसे अधिक रेटिंग","Sabse zyada rating") + " • " + matches.getFirst().getTitle()
                 + "  " + rating(matches.getFirst()) + "/10", List.of(matches.getFirst()));
-        String intro = trending ? l.say("By saved TMDB popularity", "TMDB लोकप्रियता के अनुसार", "TMDB popularity ke hisaab se")
+        String intro = trending ? l.say("Trending movies", "लोकप्रिय फ़िल्में", "Trending movies")
                 : family ? "TMDB • US certification G"
                 : l.say("From the CineBook catalog","CineBook की फ़िल्में","CineBook se aapke liye");
         var shortlist = matches.stream().limit(3).toList();
-        if (!recommend || trending || family) return local(intro, shortlist);
+        String explanations = ranked.stream().limit(3).map(r -> r.getMovie().getTitle()+" • "+r.getReason())
+                .collect(Collectors.joining("\n"));
+        if (!explanations.isEmpty()) intro += "\n" + explanations;
+        if (!recommend || trending || family || similar || personal) return local(intro, shortlist);
         try {
-            var candidates = matches.stream().limit(10).toList();
+            var candidates = shortlist;
             // Never send raw chat, identity, balances or booking data.
             String preference = String.join(" ", Objects.toString(filter,""), Objects.toString(language,""),
                     Objects.toString(year,""), q.has("short|quick") ? "short" : "highly rated", similar ? "similar genre" : "");
@@ -192,9 +241,12 @@ public class AiConciergeService {
                     case "runtime" -> m.getDuration() > 0 ? m.getDuration() + " min" : null;
                     default -> m.getGenre();
                 };
-                reasons.add(m.getTitle() + (highlight == null ? "" : " • " + highlight));
+                String reason=ranked.stream().filter(r->r.getMovie().getMovieId()==m.getMovieId())
+                        .map(RecommendedMovie::getReason).findFirst().orElse("");
+                reasons.add(m.getTitle() + (highlight == null || reason.contains(highlight) ? "" : " • " + highlight)
+                        + (reason.isBlank() ? "" : " • " + reason));
             }
-            return new Answer(intro + "\n" + String.join("\n", reasons), selected, "Kie • Online", false, null);
+            return new Answer(String.join("\n", reasons), selected, "Kie • Online", false, null);
         } catch (KieApiService.Failure e) {
             return new Answer(intro + "\n" + e.getMessage(), shortlist, "CineBook • Local fallback", true, null);
         }
@@ -228,7 +280,13 @@ public class AiConciergeService {
         var byId = matches.stream().filter(m -> !m.isUpcoming()).collect(Collectors.toMap(Movie::getMovieId, m -> m));
         Map<Integer,Movie> cards = new LinkedHashMap<>();
         List<String> times = new ArrayList<>();
-        for (var s : db.screenings(q.today())) {
+        var ordering = new HashMap<Integer,Integer>();
+        for (int i=0; i<matches.size(); i++) ordering.put(matches.get(i).getMovieId(),i);
+        var shows = new ArrayList<>(db.screenings(q.today()));
+        if (q.has("recommend|recommended|suggest|सुझाओ") || budget!=null)
+            shows.sort(Comparator.comparingInt(s -> ordering.getOrDefault(s.movieId(),Integer.MAX_VALUE)));
+        for (var s : shows) {
+            if ((s.free()<=0 || s.minimum()==null) && (budget!=null || q.has("available|availability|recommend|recommended|suggest|उपलब्ध|सुझाओ"))) continue;
             Movie movie = byId.get(s.movieId());
             if (movie == null) continue;
             if (budget != null && (s.minimum()==null || s.free()==0 || s.minimum().compareTo(budget)>0

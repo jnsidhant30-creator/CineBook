@@ -64,6 +64,9 @@ public class BookingController {
     private CardLayout userDashboardCardLayout;
     private JPanel userDashboardContentPanel;
 
+    private boolean loadingSeats;
+    private long seatRevision;
+
     // Active booking session context
     private Movie activeMovie;
     private Theatre activeTheatre;
@@ -178,31 +181,56 @@ public class BookingController {
             return;
         }
 
-        this.activeShow = show;
-        this.activeMovie = movie != null ? movie : movieDAO.getMovieById(show.getMovieId()).orElse(null);
-        this.activeTheatre = theatre != null ? theatre : theatreDAO.getTheatreById(show.getTheatreId()).orElse(null);
-
-        loadSeatGridForActiveShow();
-        userDashboardCardLayout.show(userDashboardContentPanel, "Select Seats");
+        if (loadingSeats) return;
+        loadingSeats=true;
+        stopSeatMapPolling();
+        // Only publish to the card that initiated this request, and to the very same login.
+        JComponent origin=confirmationView.isShowing() ? confirmationView : showSelectionView;
+        new SwingWorker<SeatMap,Void>() {
+            private Show fresh;
+            private Movie title;
+            private Theatre venue;
+            @Override protected SeatMap doInBackground() {
+                fresh=showDAO.getShowById(show.getShowId()).orElseThrow();
+                if (fresh.getMovieId()!=show.getMovieId() || fresh.getTheatreId()!=show.getTheatreId()
+                        || !"ACTIVE".equalsIgnoreCase(fresh.getStatus())
+                        || !fresh.getShowDate().atTime(fresh.getShowTime()).isAfter(
+                                LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata")))) throw new IllegalStateException();
+                title=movie!=null ? movie : movieDAO.getMovieById(fresh.getMovieId()).orElseThrow();
+                venue=theatre!=null ? theatre : theatreDAO.getTheatreById(fresh.getTheatreId()).orElseThrow();
+                return readSeatMap(fresh,currentUser.getUserId(),true);
+            }
+            @Override protected void done() {
+                loadingSeats=false;
+                if (!origin.isShowing() || UserSession.getInstance().getCurrentUser()!=currentUser) return;
+                try {
+                    var map=get();
+                    if (map.seats().isEmpty()) throw new IllegalStateException();
+                    activeShow=fresh;
+                    activeMovie=title;
+                    activeTheatre=venue;
+                    displaySeatMap(map);
+                    userDashboardCardLayout.show(userDashboardContentPanel,"Select Seats");
+                } catch (Exception unavailable) {
+                    JOptionPane.showMessageDialog(origin,"Could not load this show. Please check availability again.");
+                }
+            }
+        }.execute();
     }
 
-    private void loadSeatGridForActiveShow() {
-        if (activeShow == null || seatSelectionView == null) return;
-        
-        stopSeatMapPolling();
+    private record SeatMap(List<Seat> seats, Set<Integer> booked, Set<Integer> mine, Set<Integer> others) {}
 
-        // 1. Fetch physical seats for theatre
-        currentTheatreSeats = seatDAO.getSeatsByTheatre(activeShow.getTheatreId());
+    private SeatMap readSeatMap(Show show,int userId,boolean includeSeats) {
+        return new SeatMap(includeSeats ? seatDAO.getSeatsByTheatre(show.getTheatreId()) : List.of(),
+                new HashSet<>(bookingDAO.getBookedSeatIdsForShow(show.getShowId())),
+                seatHoldService.getMyHeldSeatIds(show.getShowId(),userId),
+                seatHoldService.getOtherUsersHeldSeatIds(show.getShowId(),userId));
+    }
 
-        // 2. Fetch booked seat IDs for this show
-        List<Integer> bookedIds = bookingDAO.getBookedSeatIdsForShow(activeShow.getShowId());
-        currentBookedSeatIds = new HashSet<>(bookedIds);
-
-        // 3. Clear active selections and load holds
-        int userId = UserSession.getInstance().getUserId();
-        Set<Integer> heldByMe = seatHoldService.getMyHeldSeatIds(activeShow.getShowId(), userId);
-        Set<Integer> heldOther = seatHoldService.getOtherUsersHeldSeatIds(activeShow.getShowId(), userId);
-
+    private void displaySeatMap(SeatMap map) {
+        currentTheatreSeats=map.seats();
+        currentBookedSeatIds=map.booked();
+        Set<Integer> heldByMe=map.mine(), heldOther=map.others();
         activeSelectedSeats.clear();
         for (Seat s : currentTheatreSeats) {
             if (heldByMe.contains(s.getSeatId())) activeSelectedSeats.add(s);
@@ -231,6 +259,7 @@ public class BookingController {
     }
 
     private void handleSeatToggled() {
+        seatRevision++;
         List<Seat> newlySelected = seatSelectionView.getSelectedSeats();
 
         if (newlySelected.size() > MAX_SEATS_PER_BOOKING) {
@@ -336,29 +365,41 @@ public class BookingController {
     private void startSeatMapPolling() {
         stopSeatMapPolling();
         seatMapRefreshTimer = new javax.swing.Timer(SeatHoldService.REFRESH_INTERVAL_SECONDS * 1000, e -> {
-            if (activeShow != null && seatSelectionView.isShowing()) {
-                int userId = UserSession.getInstance().getUserId();
-                List<Integer> bookedIds = bookingDAO.getBookedSeatIdsForShow(activeShow.getShowId());
-                currentBookedSeatIds = new HashSet<>(bookedIds);
-                Set<Integer> heldByMe = seatHoldService.getMyHeldSeatIds(activeShow.getShowId(), userId);
-                Set<Integer> heldOther = seatHoldService.getOtherUsersHeldSeatIds(activeShow.getShowId(), userId);
-                
-                boolean dropped = activeSelectedSeats.removeIf(s -> !heldByMe.contains(s.getSeatId()));
-                if (dropped) {
-                    updateSummaryForSelections();
-                    if (activeSelectedSeats.isEmpty()) stopHoldCountdown();
-                }
-
-                seatSelectionView.refreshSeatStates(currentBookedSeatIds, heldByMe, heldOther);
-            } else if (activeShow == null || !seatSelectionView.isShowing()) {
+            User owner=UserSession.getInstance().getCurrentUser();
+            Show show=activeShow;
+            if (show==null || owner==null || !seatSelectionView.isShowing()) {
                 stopSeatMapPolling();
+                return;
             }
+            long revision=seatRevision;
+            javax.swing.Timer timer=seatMapRefreshTimer;
+            timer.stop();
+            new SwingWorker<SeatMap,Void>() {
+                @Override protected SeatMap doInBackground() { return readSeatMap(show,owner.getUserId(),false); }
+                @Override protected void done() {
+                    if (timer!=seatMapRefreshTimer || show!=activeShow || !seatSelectionView.isShowing()
+                            || owner!=UserSession.getInstance().getCurrentUser()) return;
+                    timer.restart();
+                    if (revision!=seatRevision) return;
+                    try {
+                        var map=get();
+                        currentBookedSeatIds=map.booked();
+                        if (activeSelectedSeats.removeIf(s -> !map.mine().contains(s.getSeatId()))) {
+                            updateSummaryForSelections();
+                            if (activeSelectedSeats.isEmpty()) stopHoldCountdown();
+                        }
+                        seatSelectionView.refreshSeatStates(currentBookedSeatIds,map.mine(),map.others());
+                    } catch (Exception failure) {
+                        System.err.println("Could not refresh seat map. Will retry on next poll.");
+                    }
+                }
+            }.execute();
         });
         seatMapRefreshTimer.start();
     }
     
     private void stopSeatMapPolling() {
-        if (seatMapRefreshTimer != null && seatMapRefreshTimer.isRunning()) {
+        if (seatMapRefreshTimer != null) {
             seatMapRefreshTimer.stop();
             seatMapRefreshTimer = null;
         }
@@ -535,8 +576,7 @@ public class BookingController {
             JOptionPane.showMessageDialog(confirmationView,
                     "One or more selected seats are no longer available for this show.\nPlease select different seats.",
                     "Seat Unavailable", JOptionPane.WARNING_MESSAGE);
-            loadSeatGridForActiveShow();
-            userDashboardCardLayout.show(userDashboardContentPanel, "Select Seats");
+            startBookingFlowForShow(activeShow,activeMovie,activeTheatre);
             return;
         }
 

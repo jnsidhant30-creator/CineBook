@@ -40,7 +40,9 @@ public class WatchlistDAO {
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, userId);
             stmt.setInt(2, movieId);
-            return stmt.executeUpdate() > 0;
+            boolean changed = stmt.executeUpdate() > 0;
+            if (changed) com.movieticket.util.RecommendationService.userChanged(userId);
+            return changed;
         } catch (SQLException e) {
             System.err.println("[WatchlistDAO] Error adding to watchlist: " + e.getMessage());
             return false;
@@ -53,7 +55,9 @@ public class WatchlistDAO {
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, userId);
             stmt.setInt(2, movieId);
-            return stmt.executeUpdate() > 0;
+            boolean changed = stmt.executeUpdate() > 0;
+            if (changed) com.movieticket.util.RecommendationService.userChanged(userId);
+            return changed;
         } catch (SQLException e) {
             System.err.println("[WatchlistDAO] Error removing from watchlist: " + e.getMessage());
             return false;
@@ -84,16 +88,8 @@ public class WatchlistDAO {
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, userId);
             try (ResultSet rs = stmt.executeQuery()) {
-                while (rs.next()) {
-                    Movie m = new Movie();
-                    m.setMovieId(rs.getInt("movie_id"));
-                    m.setTitle(rs.getString("title"));
-                    m.setGenre(rs.getString("genre"));
-                    m.setDuration(rs.getInt("duration"));
-                    m.setLanguage(rs.getString("language"));
-                    m.setRating(rs.getBigDecimal("rating"));
-                    movies.add(m);
-                }
+                var mapper=new MovieDAO();
+                while (rs.next()) movies.add(mapper.mapResultSetToMovie(rs));
             }
         } catch (SQLException e) {
             System.err.println("[WatchlistDAO] Error fetching user watchlist: " + e.getMessage());

@@ -42,7 +42,7 @@ public class RecentlyViewedDAO {
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, userId);
             stmt.setInt(2, movieId);
-            stmt.executeUpdate();
+            if (stmt.executeUpdate() > 0) com.movieticket.util.RecommendationService.userChanged(userId);
         } catch (SQLException e) {
             System.err.println("[RecentlyViewedDAO] Error recording movie view: " + e.getMessage());
         }

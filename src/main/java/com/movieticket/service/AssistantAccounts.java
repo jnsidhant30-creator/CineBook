@@ -28,6 +28,7 @@ final class AssistantAccounts {
             return result + l.say("\nEstimated discount on ₹", "\nअनुमानित छूट, राशि ₹", "\nEstimated chhoot ₹")
                     + amount + " → ₹" + service.calculateDiscount(use).min(amount) + " (" + use + " CinePoints)";
         }
+        if (q.personal()) return null;
         String help = q.help();
         if (help != null) return help;
         if (q.history()) {

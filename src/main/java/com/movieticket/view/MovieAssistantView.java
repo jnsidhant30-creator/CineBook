@@ -205,11 +205,15 @@ public class MovieAssistantView extends JPanel {
         StringBuilder copy = new StringBuilder(answer.text());
         for (Movie m : answer.movies()) copy.append("\n").append(m.getTitle()).append(" • ").append(AiConciergeService.summary(m));
         appendMessage("CineBook", answer.text(), copy.toString());
-        showMovies(answer.movies(),answer.trailer());
+        showMovies(answer.movies(),answer.trailer(),answer.available());
         finish(answer.status(),answer.retry());
     }
 
     public void showMovies(List<Movie> movies, String key) {
+        showMovies(movies,key,java.util.Set.of());
+    }
+
+    private void showMovies(List<Movie> movies, String key, java.util.Set<Integer> available) {
         posters.removeIf(Future::isDone);
         for (Movie movie : movies) {
             JPanel card = bubble(false);
@@ -229,7 +233,7 @@ public class MovieAssistantView extends JPanel {
             tickets.addActionListener(e -> book.accept(movie));
             actions.add(more);
             actions.add(play);
-            actions.add(tickets);
+            if (available.contains(movie.getMovieId())) actions.add(tickets);
             body.add(actions,BorderLayout.SOUTH);
             card.add(body);
             addRow(card,false);

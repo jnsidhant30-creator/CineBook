@@ -87,6 +87,17 @@ record AssistantQuery(String text, Language lang) {
         return null;
     }
 
+    String genreWithoutHistory() {
+        String genre=genre();
+        return history() && "history".equals(genre) ? null : genre;
+    }
+
+    boolean personalRequest() { return has("suggest|recommend|recommended|recommendations?|based on|सुझाओ|pasand"); }
+
+    boolean personal() {
+        return personalRequest() && (history() || has("my taste|watch ?list|favou?rites?|meri pasand|मेरी पसंद"));
+    }
+
     boolean history() {
         return has("bookings|booking history|my booking|past tickets|my tickets|मेरी बुकिंग|बुकिंग हिस्ट्री|मेरे टिकट|meri booking|mere tickets");
     }

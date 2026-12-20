@@ -113,9 +113,10 @@ public class AssistantDAO {
                   EXISTS(SELECT 1 FROM seat_holds h WHERE h.show_id=s.show_id AND h.seat_id=a.seat_id
                        AND h.status='ACTIVE' AND h.expires_at>NOW()) AS held
                 FROM shows s JOIN theatres t ON t.theatre_id=s.theatre_id
+                JOIN movies m ON m.movie_id=s.movie_id AND m.release_date<=CURRENT_DATE
                 LEFT JOIN seats a ON a.theatre_id=t.theatre_id
                 WHERE s.status='ACTIVE' AND t.status='ACTIVE' AND s.show_date>=CURRENT_DATE
-                  AND TIMESTAMP(s.show_date,s.show_time)>NOW() AND (?=0 OR s.show_date=CURRENT_DATE)
+                  AND (s.show_date>CURRENT_DATE OR s.show_time>CURRENT_TIME) AND (NOT ? OR s.show_date=CURRENT_DATE)
                 ORDER BY s.show_date,s.show_time,s.show_id
                 """, rows -> {
             List<Screening> times = new ArrayList<>();

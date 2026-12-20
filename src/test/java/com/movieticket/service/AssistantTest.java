@@ -50,7 +50,11 @@ class AssistantTest {
                     @Override Details details(Movie movie, boolean hindi) { throw new AssertionError(); }
                     @Override Set<Integer> credits(String person,boolean director) { return Set.of(); }
                     @Override Set<Integer> generalAudience() { return Set.of(); }
-                });
+                }, new com.movieticket.util.RecommendationService(new com.movieticket.dao.RecommendationDAO() {
+                    @Override public RecommendationData.Catalog catalog() throws java.sql.SQLException { return new RecommendationData.Catalog(db.catalog(),Map.of()); }
+                    @Override public RecommendationData.Profile profile(int id) { return RecommendationData.Profile.EMPTY; }
+                    @Override public Set<Integer> available() { return Set.of(); }
+                }, System::nanoTime));
     }
 
     @BeforeEach void start() {
@@ -210,7 +214,7 @@ class AssistantTest {
         assertFalse(response.text().contains("private detail"));
         var missing = new AiConciergeService(new AssistantDAO() {
             @Override public Wallet wallet(int id) throws java.sql.SQLException { throw new java.sql.SQLException(); }
-        },new KieMovieAssistantService(),new AssistantMetadata());
+        },new KieMovieAssistantService(),new AssistantMetadata(),com.movieticket.util.RecommendationService.SHARED);
         var balance = missing.answer("my points",List.of());
         assertTrue(balance.retry());
         assertFalse(balance.text().contains("0"));
@@ -229,34 +233,54 @@ class AssistantTest {
             assertEquals(List.of(13),b.get().context());
         }
     }
-    @Test @Timeout(10) void edtAcceptsClearAndRejectsStaleResponse() throws Exception {
-        CountDownLatch started = new CountDownLatch(1), interrupted = new CountDownLatch(1);
-        AtomicInteger calls = new AtomicInteger();
-        var slow = service("fixture",r -> {
-            calls.incrementAndGet();
-            started.countDown();
-            try { Thread.sleep(6000); } catch (InterruptedException e) { interrupted.countDown(); throw e; }
-            return new KieApiService.Reply(500,"");
-        });
-        AtomicReference<MovieAssistantView> view = new AtomicReference<>();
-        AtomicReference<AssistantController> controller = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            MovieAssistantView v = new MovieAssistantView();
-            view.set(v);
-            controller.set(new AssistantController(v,slow));
-            v.getInputField().setText("Suggest movies");
-            v.getInputField().postActionEvent();
-            v.getInputField().setText("Suggest action");
-            v.getInputField().postActionEvent();
-        });
-        assertTrue(started.await(3,TimeUnit.SECONDS));
-        SwingUtilities.invokeAndWait(() -> view.get().getClearButton().doClick(0));
-        assertTrue(interrupted.await(2,TimeUnit.SECONDS));
-        SwingUtilities.invokeAndWait(() -> {
-            assertTrue(view.get().getAskButton().isEnabled());
-            assertTrue(view.get().getStatus().contains("ready"));
-            assertEquals(1,calls.get());
-            controller.get().close();
-        });
+    @Nested
+    class SwingCancellation {
+        private MovieAssistantView view;
+        private AssistantController controller;
+        private final CountDownLatch started = new CountDownLatch(1);
+        private final CountDownLatch interrupted = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+        private final AtomicInteger calls = new AtomicInteger();
+
+        // Cold AWT, Windows font enumeration and icon initialization belong to fixture setup.
+        @BeforeEach void createView() throws Exception {
+            var slow = service("fixture", request -> {
+                calls.incrementAndGet();
+                started.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException cancelled) {
+                    interrupted.countDown();
+                    // Simulate a late provider return even though the user cancelled.
+                }
+                return new KieApiService.Reply(403,"");
+            });
+            SwingUtilities.invokeAndWait(() -> {
+                view = new MovieAssistantView();
+                controller = new AssistantController(view,slow);
+            });
+        }
+
+        @AfterEach void disposeView() throws Exception {
+            release.countDown();
+            SwingUtilities.invokeAndWait(() -> { if (controller!=null) controller.close(); });
+        }
+
+        @Test @Timeout(10) void edtAcceptsClearAndRejectsStaleResponse() throws Exception {
+            SwingUtilities.invokeAndWait(() -> {
+                view.getInputField().setText("Suggest movies");
+                view.getInputField().postActionEvent();
+                view.getInputField().setText("Suggest action");
+                view.getInputField().postActionEvent();
+            });
+            assertTrue(started.await(3,TimeUnit.SECONDS));
+            SwingUtilities.invokeAndWait(() -> view.getClearButton().doClick(0));
+            assertTrue(interrupted.await(2,TimeUnit.SECONDS));
+            SwingUtilities.invokeAndWait(() -> {
+                assertTrue(view.getAskButton().isEnabled());
+                assertTrue(view.getStatus().contains("ready"));
+                assertEquals(1,calls.get());
+            });
+        }
     }
 }

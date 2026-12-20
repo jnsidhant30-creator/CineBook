@@ -66,6 +66,7 @@ public class CancellationDAO {
             }
 
             conn.commit();
+            com.movieticket.util.RecommendationService.catalogChanged();
             return true;
 
         } catch (SQLException e) {

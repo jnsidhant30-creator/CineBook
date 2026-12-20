@@ -65,6 +65,7 @@ class AssistantMetadata {
                 break;
             }
         }
+        RecommendationScoringService.remember(movie.getTmdbId(),cast,director);
         return new Details(item.path("overview").asText(""), director, String.join(", ", cast), trailer);
     }
 

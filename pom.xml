@@ -87,6 +87,14 @@
             <version>3.0.1</version>
         </dependency>
 
+        <!-- Isolated recommendation DAO fixtures. Excluded from the desktop runtime. -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <version>2.2.224</version>
+            <scope>test</scope>
+        </dependency>
+
         <!-- JUnit 5 — Unit Testing -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>

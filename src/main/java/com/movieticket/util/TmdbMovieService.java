@@ -172,6 +172,12 @@ public class TmdbMovieService {
         
         
         if (movie != null) {
+            if (movie.getTmdbId()==tmdbId && movie.getCast()!=null && movie.getCrew()!=null) {
+                com.movieticket.service.RecommendationScoringService.remember(tmdbId,
+                        movie.getCast().stream().map(TmdbCastMember::getName).toList(),
+                        movie.getCrew().stream().filter(c -> "Director".equals(c.getJob()))
+                                .map(TmdbCrewMember::getName).filter(java.util.Objects::nonNull).findFirst().orElse(""));
+            }
             detailCache.put(tmdbId, new CacheEntry<>(movie));
         }
         return movie;

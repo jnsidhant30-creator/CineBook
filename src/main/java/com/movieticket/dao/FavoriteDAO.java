@@ -40,7 +40,9 @@ public class FavoriteDAO {
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, userId);
             stmt.setInt(2, movieId);
-            return stmt.executeUpdate() > 0;
+            boolean changed = stmt.executeUpdate() > 0;
+            if (changed) com.movieticket.util.RecommendationService.userChanged(userId);
+            return changed;
         } catch (SQLException e) {
             System.err.println("[FavoriteDAO] Error adding to favorites: " + e.getMessage());
             return false;
@@ -53,7 +55,9 @@ public class FavoriteDAO {
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, userId);
             stmt.setInt(2, movieId);
-            return stmt.executeUpdate() > 0;
+            boolean changed = stmt.executeUpdate() > 0;
+            if (changed) com.movieticket.util.RecommendationService.userChanged(userId);
+            return changed;
         } catch (SQLException e) {
             System.err.println("[FavoriteDAO] Error removing from favorites: " + e.getMessage());
             return false;

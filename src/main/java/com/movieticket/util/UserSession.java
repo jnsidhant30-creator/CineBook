@@ -20,12 +20,15 @@ public class UserSession {
     }
 
     public void startSession(User user) {
+        clearSession();
         // Create a safe copy without password
         this.currentUser = new User(user.getUserId(), user.getUsername(), null, user.getRole());
     }
 
     public void clearSession() {
+        User old = this.currentUser;
         this.currentUser = null;
+        if (old != null) RecommendationService.userChanged(old.getUserId());
     }
 
     public User getCurrentUser() {

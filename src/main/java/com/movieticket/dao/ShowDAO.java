@@ -32,6 +32,7 @@ public class ShowDAO {
             stmt.setString(10, show.getStatus() != null ? show.getStatus() : "ACTIVE");
 
             int affectedRows = stmt.executeUpdate();
+            if (affectedRows > 0) com.movieticket.util.RecommendationService.catalogChanged();
             if (affectedRows > 0) {
                 try (ResultSet rs = stmt.getGeneratedKeys()) {
                     if (rs.next()) return rs.getInt(1);
@@ -241,7 +242,9 @@ public class ShowDAO {
             }
             stmt.setString(10, show.getStatus() != null ? show.getStatus() : "ACTIVE");
             stmt.setInt(11, show.getShowId());
-            return stmt.executeUpdate() > 0;
+            boolean changed = stmt.executeUpdate() > 0;
+            if (changed) com.movieticket.util.RecommendationService.catalogChanged();
+            return changed;
         } catch (SQLException e) {
             e.printStackTrace();
             return false;
@@ -253,7 +256,9 @@ public class ShowDAO {
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, showId);
-            return stmt.executeUpdate() > 0;
+            boolean changed = stmt.executeUpdate() > 0;
+            if (changed) com.movieticket.util.RecommendationService.catalogChanged();
+            return changed;
         } catch (SQLException e) {
             e.printStackTrace();
             return false;

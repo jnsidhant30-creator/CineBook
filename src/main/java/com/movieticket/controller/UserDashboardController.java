@@ -6,6 +6,8 @@ import com.movieticket.dao.ShowDAO;
 import com.movieticket.dao.TheatreDAO;
 import com.movieticket.dao.UserDAO;
 import com.movieticket.model.Movie;
+import com.movieticket.model.RecommendationData.*;
+import com.movieticket.view.RecommendationView.Action;
 import com.movieticket.model.Show;
 import com.movieticket.model.Theatre;
 import com.movieticket.model.User;
@@ -43,9 +45,9 @@ public class UserDashboardController {
     private final MovieDAO movieDAO;
     private final TheatreDAO theatreDAO;
     private final ShowDAO showDAO;
-    private final com.movieticket.dao.WatchlistDAO watchlistDAO;
-    private final com.movieticket.dao.FavoriteDAO favoriteDAO;
-    private final com.movieticket.dao.RecentlyViewedDAO recentlyViewedDAO;
+    private volatile com.movieticket.dao.WatchlistDAO watchlistDAO;
+    private volatile com.movieticket.dao.FavoriteDAO favoriteDAO;
+    private volatile com.movieticket.dao.RecentlyViewedDAO recentlyViewedDAO;
     private final NotifyMeDAO notifyMeDAO;
     private final BookingController bookingController;
     private final NotificationController notificationController;
@@ -66,20 +68,17 @@ public class UserDashboardController {
         this.movieDAO = new MovieDAO();
         this.theatreDAO = new TheatreDAO();
         this.showDAO = new ShowDAO();
-        this.watchlistDAO = new com.movieticket.dao.WatchlistDAO();
-        this.favoriteDAO = new com.movieticket.dao.FavoriteDAO();
-        this.recentlyViewedDAO = new com.movieticket.dao.RecentlyViewedDAO();
         this.notifyMeDAO = new NotifyMeDAO();
         this.bookingController = new BookingController();
         this.notificationController = new NotificationController();
         this.reviewController = new ReviewController(new com.movieticket.dao.ReviewDAO(), new com.movieticket.dao.BookingDAO(), showDAO);
-        this.recommendationService = new com.movieticket.util.RecommendationService();
+        this.recommendationService = com.movieticket.util.RecommendationService.SHARED;
         this.cinePointsService = new com.movieticket.util.CinePointsService();
         this.tmdbController = new TmdbController();
         this.assistantService = new com.movieticket.service.KieMovieAssistantService();
         this.chat = new AssistantController(view.getMovieAssistantView(), new com.movieticket.service.AiConciergeService());
         view.addWindowListener(new java.awt.event.WindowAdapter() {
-            @Override public void windowClosed(java.awt.event.WindowEvent e) { chat.close(); }
+            @Override public void windowClosed(java.awt.event.WindowEvent e) { chat.close(); view.getRecommendationView().close(); }
         });
 
         checkUserAccess();
@@ -90,7 +89,7 @@ public class UserDashboardController {
         });
         
         com.movieticket.view.MovieAssistantView assistantView = view.getMovieAssistantView();
-        assistantView.onMovie(movie -> handleMovieCardClick(movie, true), (movie, key) -> {
+        assistantView.onMovie(movie -> handleMovieCardClick(movie), (movie, key) -> {
             String year = movie.getReleaseDate() == null ? null : movie.getReleaseDate().toString().substring(0,4);
             if (key != null) {
                 new com.movieticket.view.TrailerDialog(view, movie.getTitle(), key, year).setVisible(true);
@@ -99,21 +98,26 @@ public class UserDashboardController {
                 handleWatchTrailer();
             }
         }, movie -> {
-            handleMovieCardClick(movie, true);
+            handleMovieCardClick(movie);
             view.getShowSelectionView().getMovieTitleLabel().setText(movie.getTitle());
             view.getShowSelectionView().getShowsContainer().removeAll();
             view.showCard("Select Show");
         });
 
+        User dashboardOwner=UserSession.getInstance().getCurrentUser();
         // Background heavy initializations
         new SwingWorker<Void, Void>() {
             @Override
             protected Void doInBackground() {
+                watchlistDAO = new com.movieticket.dao.WatchlistDAO();
+                favoriteDAO = new com.movieticket.dao.FavoriteDAO();
+                recentlyViewedDAO = new com.movieticket.dao.RecentlyViewedDAO();
                 initTheatreCache();
                 return null;
             }
             @Override
             protected void done() {
+                if (dashboardOwner==null || UserSession.getInstance().getCurrentUser()!=dashboardOwner) return;
                 checkAndShowPreferences(); // This uses its own worker
                 initViewListeners();
                 bookingController.bindUserWorkflow(view);
@@ -144,10 +148,10 @@ public class UserDashboardController {
                 @Override
                 protected void done() {
                     try {
-                        if (get()) {
+                        if (get() && view.isDisplayable() && UserSession.getInstance().getCurrentUser()==currentUser) {
                             com.movieticket.view.PreferencesDialog dialog = new com.movieticket.view.PreferencesDialog(view, currentUser.getUserId());
                             dialog.setVisible(true);
-                            if (dialog.getResultPreference() != null) {
+                            if (dialog.getResultPreference() != null && UserSession.getInstance().getCurrentUser()==currentUser) {
                                 new SwingWorker<Void, Void>() {
                                     @Override
                                     protected Void doInBackground() {
@@ -190,16 +194,18 @@ public class UserDashboardController {
             updateNotificationBadge();
             view.showCard("Browse Movies");
         });
+        view.getRecommendationView().bind(this::loadRecommendations,this::recommendationAction);
         view.setRecommendationsAction(e -> {
             updateNotificationBadge();
             view.showCard("Recommendations");
-            loadRecommendations();
+            loadRecommendations(false);
         });
         view.setMyBookingsAction(e -> {
             bookingController.loadUserBookingHistory();
             updateNotificationBadge();
             view.showCard("My Bookings");
         });
+        view.getWatchlistView().setOnBookMovieCallback(movie -> recommendationAction(movie,Action.BOOK));
         view.setWatchlistAction(e -> {
             User current = UserSession.getInstance().getCurrentUser();
             if (current != null) {
@@ -273,11 +279,11 @@ public class UserDashboardController {
         detailsView.getBtnBookTickets().addActionListener(e -> {
             if (selectedMovie != null) {
                 view.getShowSelectionView().getMovieTitleLabel().setText(selectedMovie.getTitle());
+                loadShowsForMovie(selectedMovie.getMovieId());
                 view.showCard("Select Show");
             }
         });
 
-        showView.getBackButton().addActionListener(e -> view.showCard("Movie Details"));
         detailsView.getBtnWatchTrailer().addActionListener(e -> handleWatchTrailer());
         detailsView.getTrailerPanel().addMouseListener(new java.awt.event.MouseAdapter() {
             @Override
@@ -345,13 +351,9 @@ public class UserDashboardController {
         }, null);
     }
 
-    private void handleStartBookingFromShow(int showId) {
-        Optional<Show> optShow = showDAO.getShowById(showId);
-        if (optShow.isPresent()) {
-            Show show = optShow.get();
-            Theatre theatre = theatreMap.get(show.getTheatreId());
-            bookingController.startBookingFlowForShow(show, selectedMovie, theatre);
-        }
+    private void handleStartBookingFromShow(Show show) {
+        if (selectedMovie!=null && selectedMovie.getMovieId()==show.getMovieId())
+            bookingController.startBookingFlowForShow(show,selectedMovie,theatreMap.get(show.getTheatreId()));
     }
 
     private static volatile boolean startupSyncDone = false;
@@ -418,6 +420,7 @@ public class UserDashboardController {
             @Override
             @SuppressWarnings("unchecked")
             protected void done() {
+                if (UserSession.getInstance().getCurrentUser()!=current) return;
                 movieListView.getRefreshButton().setEnabled(true);
                 try {
                     Map<String, Object> data = get();
@@ -613,44 +616,59 @@ public class UserDashboardController {
         }, null, null);
     }
 
-    private void loadRecommendations() {
-        User currentUser = UserSession.getInstance().getCurrentUser();
-        if (currentUser == null) return;
-
-        view.getRecommendationView().showLoading();
-
-        SwingWorker<Void, Void> worker = new SwingWorker<>() {
-            private java.util.List<com.movieticket.model.RecommendedMovie> recForYou;
-            private java.util.List<com.movieticket.model.RecommendedMovie> comingSoon;
-            private java.util.List<com.movieticket.model.RecommendedMovie> popularFallback;
-
-            @Override
-            protected Void doInBackground() throws Exception {
-                recForYou = recommendationService.getRecommendedForYou(currentUser.getUserId());
-                comingSoon = recommendationService.getComingSoonForYou(currentUser.getUserId());
-                
-                popularFallback = new ArrayList<>();
-                if (recForYou.isEmpty()) {
-                    List<Movie> popular = recommendationService.getTopRated();
-                    for (Movie m : popular) {
-                        popularFallback.add(new com.movieticket.model.RecommendedMovie(m, 0, "Popular on CineBook"));
-                    }
-                }
-                return null;
-            }
-
-            @Override
-            protected void done() {
-                view.getRecommendationView().populateRecommendations(recForYou, comingSoon, popularFallback);
-            }
-        };
-        worker.execute();
+    private void loadRecommendations(boolean force) {
+        var panel = view.getRecommendationView();
+        if (panel.busy()) return;
+        if (force) recommendationService.refresh();
+        requestRecommendations(null,null);
     }
 
-    private void populateMovieTable(List<Movie> movies) {
+    private void requestRecommendations(Movie movie, Action change) {
+        var panel = view.getRecommendationView();
+        User owner = UserSession.getInstance().getCurrentUser();
+        if (owner==null || panel.busy()) return;
+        var category = panel.category();
+        panel.showLoading();
+        new SwingWorker<Page,Void>() {
+            @Override protected Page doInBackground() throws Exception {
+                if (change!=null && !toggle(owner,movie.getMovieId(),change))
+                    throw new java.sql.SQLException("Saved movie update failed");
+                return recommendationService.page(owner,category,null);
+            }
+            @Override protected void done() {
+                if (!view.isDisplayable() || UserSession.getInstance().getCurrentUser()!=owner) return;
+                try { panel.display(get()); }
+                catch (Exception failed) { panel.failed(); }
+            }
+        }.execute();
+    }
+
+    private void recommendationAction(Movie movie, Action action) {
+        switch (action) {
+            case DETAILS -> handleMovieCardClick(movie);
+            case BOOK -> {
+                handleMovieCardClick(movie);
+                view.getShowSelectionView().getMovieTitleLabel().setText(movie.getTitle());
+                view.getShowSelectionView().getShowsContainer().removeAll();
+                view.showCard("Select Show");
+            }
+            default -> requestRecommendations(movie,action);
+        }
+    }
+
+    private boolean toggle(User owner,int id,Action action) {
+        if (UserSession.getInstance().getCurrentUser()!=owner) return false;
+        int user=owner.getUserId();
+        boolean favorite=action==Action.FAVORITE;
+        boolean saved=favorite ? favoriteDAO.isFavorited(user,id) : watchlistDAO.isWatchlisted(user,id);
+        if (UserSession.getInstance().getCurrentUser()!=owner) return false;
+        if (favorite) return saved ? favoriteDAO.removeFromFavorites(user,id) : favoriteDAO.addToFavorites(user,id);
+        return saved ? watchlistDAO.removeFromWatchlist(user,id) : watchlistDAO.addToWatchlist(user,id);
+    }
+
+    private void populateMovieTable(List<Movie> movies, Set<Integer> showsSet) {
         view.getMovieListView().showSearchResults(true);
         JPanel gridPanel = view.getMovieListView().getSearchResultsGridPanel();
-        Set<Integer> showsSet = movieDAO.getMovieIdsWithShows();
         populateSectionGrid(gridPanel, movies, showsSet);
     }
 
@@ -680,8 +698,10 @@ public class UserDashboardController {
 
         final String searchKey = keyword;
         new SwingWorker<List<Movie>, Void>() {
+            private Set<Integer> showsSet;
             @Override
             protected List<Movie> doInBackground() {
+                showsSet = movieDAO.getMovieIdsWithShows();
                 return movieDAO.filterMovies(searchKey, selectedGenre, selectedLanguage);
             }
 
@@ -689,7 +709,6 @@ public class UserDashboardController {
             protected void done() {
                 try {
                     List<Movie> results = get();
-                    Set<Integer> showsSet = movieDAO.getMovieIdsWithShows();
                     resultsGrid.removeAll();
                     if (results == null || results.isEmpty()) {
                         JLabel emptyLbl = new JLabel(" No movies found matching search / filter criteria.");
@@ -724,8 +743,10 @@ public class UserDashboardController {
         gridPanel.repaint();
 
         new SwingWorker<List<Movie>, Void>() {
+            private Set<Integer> showsSet;
             @Override
             protected List<Movie> doInBackground() {
+                showsSet = movieDAO.getMovieIdsWithShows();
                 List<Movie> exactMatches = movieDAO.searchMovies(query);
                 if (!exactMatches.isEmpty()) return exactMatches;
                 // Get AI extracted criteria
@@ -762,7 +783,7 @@ public class UserDashboardController {
                         gridPanel.revalidate();
                         gridPanel.repaint();
                     } else {
-                        populateMovieTable(results);
+                        populateMovieTable(results,showsSet);
                         view.getMovieListView().getGenreFilterCombo().setSelectedIndex(0);
                         view.getMovieListView().getLanguageFilterCombo().setSelectedIndex(0);
                     }
@@ -775,10 +796,6 @@ public class UserDashboardController {
     }
 
     private void handleMovieCardClick(Movie movie) {
-        handleMovieCardClick(movie, false);
-    }
-
-    private void handleMovieCardClick(Movie movie, boolean fromChat) {
         if (movie == null) return;
         
         selectedMovie = movie;
@@ -819,14 +836,19 @@ public class UserDashboardController {
             new SwingWorker<boolean[], Void>() {
                 @Override
                 protected boolean[] doInBackground() {
-                    recentlyViewedDAO.recordView(userId, capturedMovieId);
-                    boolean isW = watchlistDAO.isWatchlisted(userId, capturedMovieId);
-                    boolean isF = favoriteDAO.isFavorited(userId, capturedMovieId);
+                    // Chat can navigate before the rest of the dashboard finishes initialization.
+                    var recent = recentlyViewedDAO!=null ? recentlyViewedDAO : new com.movieticket.dao.RecentlyViewedDAO();
+                    var watch = watchlistDAO!=null ? watchlistDAO : new com.movieticket.dao.WatchlistDAO();
+                    var favorites = favoriteDAO!=null ? favoriteDAO : new com.movieticket.dao.FavoriteDAO();
+                    if (currentUser!=UserSession.getInstance().getCurrentUser()) throw new java.util.concurrent.CancellationException();
+                    recent.recordView(userId, capturedMovieId);
+                    boolean isW = watch.isWatchlisted(userId, capturedMovieId);
+                    boolean isF = favorites.isFavorited(userId, capturedMovieId);
                     return new boolean[]{isW, isF};
                 }
                 @Override
                 protected void done() {
-                    if (selectedMovie == null || selectedMovie.getMovieId() != capturedMovieId) return;
+                    if (selectedMovie!=movie || !view.isDisplayable() || UserSession.getInstance().getCurrentUser()!=currentUser) return;
                     try {
                         boolean[] flags = get();
                         detailsView.getBtnWatchlist().setEnabled(true);
@@ -848,7 +870,7 @@ public class UserDashboardController {
             }
             @Override
             protected void done() {
-                if (selectedMovie == null || selectedMovie.getMovieId() != capturedMovieId) return;
+                if (selectedMovie!=movie || !view.isDisplayable() || UserSession.getInstance().getCurrentUser()!=currentUser) return;
                 try {
                     String trailerUrl = get();
                     if (trailerUrl != null && !trailerUrl.isBlank()) {
@@ -948,7 +970,7 @@ public class UserDashboardController {
 
             @Override
             protected void done() {
-                if (selectedMovie == null || selectedMovie.getMovieId() != capturedMovieId) return;
+                if (selectedMovie!=movie || !view.isDisplayable() || UserSession.getInstance().getCurrentUser()!=currentUser) return;
                 try {
                     Object[] result = get();
                     detailsView.setPlot((String) result[0]);
@@ -965,7 +987,7 @@ public class UserDashboardController {
         }.execute();
 
         // 7. Load shows asynchronously
-        loadShowsForMovie(capturedMovieId, fromChat);
+        loadShowsForMovie(capturedMovieId);
         
         // 8. Load Similar Movies asynchronously
         detailsView.getSimilarMoviesGridPanel().removeAll();
@@ -973,111 +995,91 @@ public class UserDashboardController {
         detailsView.getSimilarMoviesGridPanel().revalidate();
         detailsView.getSimilarMoviesGridPanel().repaint();
         
-        new SwingWorker<java.util.List<Movie>, Void>() {
-            @Override
-            protected java.util.List<Movie> doInBackground() {
-                com.movieticket.service.SimilarMoviesService sms = new com.movieticket.service.SimilarMoviesService();
-                java.util.List<Movie> allActive = cachedMovies != null ? cachedMovies : movieDAO.getActiveMovies(50);
-                return sms.getSimilarMovies(movie, allActive);
+        new SwingWorker<Page, Void>() {
+            @Override protected Page doInBackground() throws Exception {
+                return recommendationService.page(currentUser,Category.SIMILAR,movie);
             }
             @Override
             protected void done() {
-                if (selectedMovie == null || selectedMovie.getMovieId() != capturedMovieId) return;
+                if (selectedMovie!=movie || !view.isDisplayable() || UserSession.getInstance().getCurrentUser()!=currentUser) return;
                 try {
-                    java.util.List<Movie> similar = get();
+                    var page=get();
+                    var similar=page.items().stream().map(com.movieticket.model.RecommendedMovie::getMovie).toList();
                     detailsView.getSimilarMoviesGridPanel().removeAll();
                     if (similar.isEmpty()) {
                         detailsView.getSimilarMoviesGridPanel().add(new JLabel(" No similar movies found."));
                     } else {
                         for (Movie simMovie : similar) {
-                            com.movieticket.view.components.MovieCardPanel card = new com.movieticket.view.components.MovieCardPanel(simMovie);
+                            com.movieticket.view.components.MovieCardPanel card = new com.movieticket.view.components.MovieCardPanel(simMovie,page.available().contains(simMovie.getMovieId()));
                             card.setOnClickAction(() -> handleMovieCardClick(simMovie));
-                            card.setOnBookAction(() -> {
-                                selectedMovie = simMovie;
-                                view.getShowSelectionView().getMovieTitleLabel().setText(simMovie.getTitle());
-                                loadShowsForMovie(simMovie.getMovieId());
-                                view.showCard("Select Show");
-                            });
+                            card.setOnBookAction(() -> recommendationAction(simMovie,Action.BOOK));
                             detailsView.getSimilarMoviesGridPanel().add(card);
                         }
                     }
                     detailsView.getSimilarMoviesGridPanel().revalidate();
                     detailsView.getSimilarMoviesGridPanel().repaint();
-                } catch (Exception ignored) {}
+                } catch (Exception failed) {
+                    var grid=detailsView.getSimilarMoviesGridPanel();
+                    grid.removeAll();
+                    grid.add(new JLabel("Similar movies unavailable."));
+                    grid.revalidate();
+                    grid.repaint();
+                }
             }
         }.execute();
     }
-    
-    private void handleWatchlistToggle() {
-        if (selectedMovie == null) return;
 
-        User currentUser = com.movieticket.util.UserSession.getInstance().getCurrentUser();
-        if (currentUser == null) {
-            JOptionPane.showMessageDialog(view, "Please log in to manage your watchlist.", "Authentication Required", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
+    private void handleWatchlistToggle() { changeSaved(Action.WATCHLIST); }
+    private void handleFavoriteToggle() { changeSaved(Action.FAVORITE); }
 
-        int userId = currentUser.getUserId();
-        int movieId = selectedMovie.getMovieId();
-        boolean isSaved = watchlistDAO.isWatchlisted(userId, movieId);
-        
-        if (isSaved) {
-            watchlistDAO.removeFromWatchlist(userId, movieId);
-            view.getMovieDetailsView().setWatchlistState(false);
-            JOptionPane.showMessageDialog(view, "\"" + selectedMovie.getTitle() + "\" removed from your Watchlist.", "Watchlist Updated", JOptionPane.INFORMATION_MESSAGE);
-        } else {
-            watchlistDAO.addToWatchlist(userId, movieId);
-            view.getMovieDetailsView().setWatchlistState(true);
-            JOptionPane.showMessageDialog(view, "\"" + selectedMovie.getTitle() + "\" added to your Watchlist!", "Watchlist Updated", JOptionPane.INFORMATION_MESSAGE);
-        }
+    private void changeSaved(Action action) {
+        Movie movie=selectedMovie;
+        User owner=UserSession.getInstance().getCurrentUser();
+        if (movie==null || owner==null || movie.getMovieId()<=0) return;
+        var details=view.getMovieDetailsView();
+        boolean favorite=action==Action.FAVORITE;
+        var button=favorite ? details.getBtnFavorite() : details.getBtnWatchlist();
+        button.setEnabled(false);
+        view.getMovieListView().getBtnFavorite().setEnabled(false);
+        new SwingWorker<Boolean,Void>() {
+            @Override protected Boolean doInBackground() throws Exception {
+                int id=movie.getMovieId();
+                if (!toggle(owner,id,action)) throw new java.sql.SQLException("Save failed");
+                return favorite ? favoriteDAO.isFavorited(owner.getUserId(),id) : watchlistDAO.isWatchlisted(owner.getUserId(),id);
+            }
+            @Override protected void done() {
+                if (!view.isDisplayable() || UserSession.getInstance().getCurrentUser()!=owner) return;
+                view.getMovieListView().getBtnFavorite().setEnabled(true);
+                if (selectedMovie!=movie) return;
+                button.setEnabled(true);
+                try {
+                    boolean saved=get();
+                    if (favorite) details.setFavoriteState(saved);
+                    else details.setWatchlistState(saved);
+                    JOptionPane.showMessageDialog(view,(saved ? "Added to " : "Removed from ")+(favorite ? "Favorites" : "Watchlist"));
+                } catch (Exception failed) {
+                    JOptionPane.showMessageDialog(view,"Could not update saved movies. Try again.");
+                }
+            }
+        }.execute();
     }
-    
-    private void handleFavoriteToggle() {
-        if (selectedMovie == null) return;
 
-        User currentUser = com.movieticket.util.UserSession.getInstance().getCurrentUser();
-        if (currentUser == null) {
-            JOptionPane.showMessageDialog(view, "Please log in to manage favorites.", "Authentication Required", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        int userId = currentUser.getUserId();
-        int movieId = selectedMovie.getMovieId();
-        boolean isFavorited = favoriteDAO.isFavorited(userId, movieId);
-        
-        if (isFavorited) {
-            favoriteDAO.removeFromFavorites(userId, movieId);
-            view.getMovieDetailsView().setFavoriteState(false);
-            JOptionPane.showMessageDialog(view, "\"" + selectedMovie.getTitle() + "\" removed from your Favorites.", "Favorites Updated", JOptionPane.INFORMATION_MESSAGE);
-        } else {
-            favoriteDAO.addToFavorites(userId, movieId);
-            view.getMovieDetailsView().setFavoriteState(true);
-            JOptionPane.showMessageDialog(view, "\"" + selectedMovie.getTitle() + "\" added to your Favorites!", "Favorites Updated", JOptionPane.INFORMATION_MESSAGE);
-        }
-    }
+    private long showRequest;
 
     private void loadShowsForMovie(int movieId) {
-        loadShowsForMovie(movieId, false);
-    }
-
-    private void loadShowsForMovie(int movieId, boolean fromChat) {
+        currentMovieShows=List.of();
+        view.getShowSelectionView().getShowsContainer().removeAll();
+        User owner=UserSession.getInstance().getCurrentUser();
+        long request=++showRequest;
         new SwingWorker<java.util.List<Show>, Void>() {
             @Override
-            protected java.util.List<Show> doInBackground() {
-                try {
-                    List<Show> shows = showDAO.getShowsByMovie(movieId);
-                    if (!fromChat) return shows;
-                    var now = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
-                    return shows.stream().filter(s -> "ACTIVE".equalsIgnoreCase(s.getStatus()))
-                            .filter(s -> s.getShowDate().atTime(s.getShowTime()).isAfter(now))
-                            .toList();
-                } catch (Exception ex) {
-                    return new java.util.ArrayList<>();
-                }
+            protected java.util.List<Show> doInBackground() throws Exception {
+                return new com.movieticket.dao.RecommendationDAO().bookableShows(movieId);
             }
             @Override
             protected void done() {
-                if (selectedMovie == null || selectedMovie.getMovieId() != movieId) return;
+                if (request!=showRequest || UserSession.getInstance().getCurrentUser()!=owner ||
+                        selectedMovie == null || selectedMovie.getMovieId() != movieId) return;
                 try {
                     currentMovieShows = get();
                     updateShowFilterDropdowns(currentMovieShows);
@@ -1095,7 +1097,14 @@ public class UserDashboardController {
                         view.getMovieDetailsView().getBtnBookTickets().setEnabled(true);
                     }
                 } catch (Exception ex) {
-                    System.err.println("[UserDashboardController] Error loading shows for movie: " + ex.getMessage());
+                    currentMovieShows=List.of();
+                    var container=view.getShowSelectionView().getShowsContainer();
+                    container.removeAll();
+                    container.add(new JLabel("Could not verify show availability. Please retry."));
+                    container.revalidate();
+                    container.repaint();
+                    view.getMovieDetailsView().getBtnBookTickets().setText("SHOWTIMES UNAVAILABLE");
+                    view.getMovieDetailsView().getBtnBookTickets().setEnabled(false);
                 }
             }
         }.execute();
@@ -1248,7 +1257,7 @@ public class UserDashboardController {
                     JButton timeBtn = new JButton(timeStr);
                     com.movieticket.util.ThemeManager.styleSecondaryButton(timeBtn);
                     timeBtn.setPreferredSize(new Dimension(100, 36));
-                    timeBtn.addActionListener(e -> handleStartBookingFromShow(show.getShowId()));
+                    timeBtn.addActionListener(e -> handleStartBookingFromShow(show));
                     screenRow.add(timeBtn);
                 }
                 

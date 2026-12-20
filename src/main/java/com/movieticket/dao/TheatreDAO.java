@@ -30,6 +30,7 @@ public class TheatreDAO {
             stmt.setString(7, theatre.getStatus() != null ? theatre.getStatus() : "ACTIVE");
 
             int affectedRows = stmt.executeUpdate();
+            if (affectedRows > 0) com.movieticket.util.RecommendationService.catalogChanged();
             if (affectedRows > 0) {
                 try (ResultSet rs = stmt.getGeneratedKeys()) {
                     if (rs.next()) return rs.getInt(1);
@@ -146,7 +147,9 @@ public class TheatreDAO {
             stmt.setInt(6, theatre.getNumScreens());
             stmt.setString(7, theatre.getStatus());
             stmt.setInt(8, theatre.getTheatreId());
-            return stmt.executeUpdate() > 0;
+            boolean changed = stmt.executeUpdate() > 0;
+            if (changed) com.movieticket.util.RecommendationService.catalogChanged();
+            return changed;
         } catch (SQLException e) {
             System.err.println("[TheatreDAO] Error updating theatre: " + e.getMessage());
             return false;
@@ -158,7 +161,9 @@ public class TheatreDAO {
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, theatreId);
-            return stmt.executeUpdate() > 0;
+            boolean changed = stmt.executeUpdate() > 0;
+            if (changed) com.movieticket.util.RecommendationService.catalogChanged();
+            return changed;
         } catch (SQLException e) {
             System.err.println("[TheatreDAO] Error deleting theatre: " + e.getMessage());
             return false;

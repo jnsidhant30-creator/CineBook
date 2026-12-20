@@ -2,6 +2,7 @@ package com.movieticket.view;
 
 import com.movieticket.dao.WatchlistDAO;
 import com.movieticket.model.Movie;
+import com.movieticket.util.UserSession;
 import com.movieticket.util.CineBookTheme;
 import com.movieticket.util.ThemeManager;
 import com.movieticket.view.components.GlassCardPanel;
@@ -20,13 +21,12 @@ import java.util.function.Consumer;
  */
 public class WatchlistView extends JPanel {
 
-    private final WatchlistDAO watchlistDAO;
+    private long request;
     private JPanel gridPanel;
     private JLabel emptyNoticeLabel;
     private Consumer<Movie> onBookMovieCallback;
 
     public WatchlistView() {
-        this.watchlistDAO = new WatchlistDAO();
         setLayout(new BorderLayout(14, 14));
         setOpaque(false);
         setBorder(new EmptyBorder(18, 22, 18, 22));
@@ -61,30 +61,42 @@ public class WatchlistView extends JPanel {
         add(scrollPane, BorderLayout.CENTER);
 
         // Empty state notice
-        emptyNoticeLabel = new JLabel("<html><div style='text-align: center;'>❤️<br><br><b>Your Watchlist is empty.</b><br><font color='#94A3B8'>Browse movies and click 'Add to Watchlist' to save your favorites here!</font></div></html>", SwingConstants.CENTER);
+        emptyNoticeLabel = new JLabel("<html><div style='text-align: center;'><b>Your Watchlist is empty.</b><br><font color='#94A3B8'>Browse movies and click 'Add to Watchlist' to save your favorites here!</font></div></html>", SwingConstants.CENTER);
         emptyNoticeLabel.setFont(ThemeManager.getSectionHeaderFont());
         emptyNoticeLabel.setForeground(CineBookTheme.TEXT_MUTED);
     }
 
     public void loadWatchlist(int userId) {
+        var owner=UserSession.getInstance().getCurrentUser();
+        long current=++request;
         gridPanel.removeAll();
-        if (userId <= 0) {
-            renderEmptyState();
-            return;
-        }
-
-        List<Movie> list = watchlistDAO.getUserWatchlist(userId);
-        if (list.isEmpty()) {
-            renderEmptyState();
-            return;
-        }
-
-        for (Movie m : list) {
-            gridPanel.add(createWatchlistMovieCard(userId, m));
-        }
-
+        if (owner==null || owner.getUserId()!=userId) { renderEmptyState(); return; }
+        gridPanel.setLayout(new BorderLayout());
+        gridPanel.add(new JLabel("Loading saved movies..."));
         gridPanel.revalidate();
         gridPanel.repaint();
+        new SwingWorker<List<Movie>,Void>() {
+            private java.util.Set<Integer> available;
+            @Override protected List<Movie> doInBackground() throws Exception {
+                var list=new WatchlistDAO().getUserWatchlist(userId);
+                available=com.movieticket.util.RecommendationService.SHARED.available(owner);
+                return list;
+            }
+            @Override protected void done() {
+                if (current!=request || owner!=UserSession.getInstance().getCurrentUser()) return;
+                gridPanel.removeAll();
+                try {
+                    var list=get();
+                    if (list.isEmpty()) { renderEmptyState(); return; }
+                    gridPanel.setLayout(new GridLayout(0,3,16,16));
+                    for (Movie m:list) gridPanel.add(createWatchlistMovieCard(userId,m,available.contains(m.getMovieId())));
+                } catch (Exception failure) {
+                    gridPanel.add(new JLabel("Could not load saved movies. Try again."));
+                }
+                gridPanel.revalidate();
+                gridPanel.repaint();
+            }
+        }.execute();
     }
 
     private void renderEmptyState() {
@@ -95,7 +107,7 @@ public class WatchlistView extends JPanel {
         gridPanel.repaint();
     }
 
-    private JPanel createWatchlistMovieCard(int userId, Movie m) {
+    private JPanel createWatchlistMovieCard(int userId, Movie m, boolean bookable) {
         GlassCardPanel card = new GlassCardPanel(new BorderLayout(10, 10));
         card.setTopAccent(CineBookTheme.DANGER_COLOR, 3);
         card.setBorder(new EmptyBorder(14, 16, 14, 16));
@@ -155,11 +167,26 @@ public class WatchlistView extends JPanel {
         ThemeManager.styleSecondaryButton(btnRemove);
         btnRemove.setFont(ThemeManager.getFont(Font.BOLD, 11));
         btnRemove.addActionListener(e -> {
-            watchlistDAO.removeFromWatchlist(userId, m.getMovieId());
-            loadWatchlist(userId);
+            var owner=UserSession.getInstance().getCurrentUser();
+            if (owner==null || owner.getUserId()!=userId) return;
+            btnRemove.setEnabled(false);
+            new SwingWorker<Boolean,Void>() {
+                @Override protected Boolean doInBackground() {
+                    return owner==UserSession.getInstance().getCurrentUser()
+                            && new WatchlistDAO().removeFromWatchlist(userId,m.getMovieId());
+                }
+                @Override protected void done() {
+                    if (owner!=UserSession.getInstance().getCurrentUser()) return;
+                    try {
+                        if (get()) { loadWatchlist(userId); return; }
+                    } catch (Exception failure) { /* Offer the same retry for a failed update. */ }
+                    btnRemove.setText("Retry removal");
+                    btnRemove.setEnabled(true);
+                }
+            }.execute();
         });
 
-        btnRow.add(btnBook);
+        if (bookable) btnRow.add(btnBook);
         btnRow.add(btnRemove);
         card.add(btnRow, BorderLayout.SOUTH);
 
