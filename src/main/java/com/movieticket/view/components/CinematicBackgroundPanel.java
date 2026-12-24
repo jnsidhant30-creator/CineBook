@@ -34,6 +34,7 @@ public class CinematicBackgroundPanel extends JPanel {
     private float animPhase = 0.0f; // 0.0 to 1.0 (loops every ~3000ms)
     private float ambientPhase = 0.0f; // For very slow ambient changes
     private Timer lightAnimationTimer;
+    private java.awt.image.BufferedImage backdrop;
     private boolean animationEnabled = true;
 
     // Cinematic Particles
@@ -74,10 +75,11 @@ public class CinematicBackgroundPanel extends JPanel {
     private void setupAnimationTimer() {
         // ~30 fps. Target 3000ms loop => 33ms per frame = ~90 frames.
         // 1.0f / 90.0f = 0.0111f increment.
-        lightAnimationTimer = new Timer(33, new ActionListener() {
+        lightAnimationTimer = new Timer(50, new ActionListener() {
             @Override
             public void actionPerformed(ActionEvent e) {
-                if (isShowing() && animationEnabled) {
+                Window host = SwingUtilities.getWindowAncestor(CinematicBackgroundPanel.this);
+                if (isShowing() && animationEnabled && host != null && host.isActive()) {
                     animPhase += 0.011f;
                     if (animPhase >= 1.0f) {
                         animPhase -= 1.0f;
@@ -129,6 +131,7 @@ public class CinematicBackgroundPanel extends JPanel {
         if (lightAnimationTimer != null && lightAnimationTimer.isRunning()) {
             lightAnimationTimer.stop();
         }
+        backdrop = null;
         super.removeNotify();
     }
     
@@ -168,6 +171,17 @@ public class CinematicBackgroundPanel extends JPanel {
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
 
+        if (backdrop == null || backdrop.getWidth()!=w || backdrop.getHeight()!=h) {
+            backdrop = new java.awt.image.BufferedImage(w,h,java.awt.image.BufferedImage.TYPE_INT_RGB);
+            Graphics2D base=backdrop.createGraphics();
+            try { paintBase(base,w,h); } finally { base.dispose(); }
+        }
+        g2.drawImage(backdrop,0,0,null);
+        paintLights(g2,w,h);
+    }
+
+    private void paintBase(Graphics2D g2,int w,int h) {
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
         // 1. BASE BACKGROUND: Deep Space Gradient (#0a0a1a to #1a1a2e)
         GradientPaint linearGradient = new GradientPaint(
                 0, 0, new Color(10, 10, 26),
@@ -189,6 +203,9 @@ public class CinematicBackgroundPanel extends JPanel {
         // 3. CINEMATIC DECORATIONS (Film reels in corners)
         paintCinematicDecorations(g2, w, h);
 
+    }
+
+    private void paintLights(Graphics2D g2,int w,int h) {
         // 4. SPOTLIGHT EFFECTS
         if (intensity == Intensity.STRONG) {
             paintProjectors(g2, w, h);

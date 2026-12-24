@@ -6,6 +6,8 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Properties;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 
 public class DatabaseConnection {
 
@@ -30,34 +32,62 @@ public class DatabaseConnection {
     }
 
     public static Connection getConnection() throws SQLException {
-        return connect(false);
+        return connect();
     }
 
     public static Connection getAssistantConnection() throws SQLException {
-        return connect(true);
+        return connect();
     }
 
-    private static Connection connect(boolean bounded) throws SQLException {
-        String url = properties.getProperty("db.url");
-        String user = properties.getProperty("db.username");
-        String password = properties.getProperty("db.password");
+    private static HikariDataSource pool;
+    private static boolean stopped;
 
-        if (url == null || user == null || password == null) {
-            throw new SQLException("Database credentials are not properly configured in " + PROPERTIES_FILE);
+    // No driver initialization or socket creation until a background task requests a connection.
+    private static synchronized HikariDataSource source() throws SQLException {
+        if (stopped) throw new SQLException("Database connections have been closed");
+        if (pool == null) pool = createPool(properties);
+        return pool;
+    }
+
+    static HikariDataSource createPool(Properties settings) throws SQLException {
+        String url = settings.getProperty("db.url");
+        String user = settings.getProperty("db.username");
+        String password = settings.getProperty("db.password");
+        if (url == null || user == null || password == null) throw new SQLException("Missing database configuration");
+        var config = new HikariConfig();
+        config.setJdbcUrl(url);
+        config.setUsername(user);
+        config.setPassword(password);
+        config.setPoolName("CineBook");
+        config.setMinimumIdle(0);
+        config.setMaximumPoolSize(4);
+        config.setConnectionTimeout(5000);
+        config.setValidationTimeout(1500);
+        config.setIdleTimeout(60000);
+        config.setInitializationFailTimeout(-1);
+        if (url.startsWith("jdbc:mysql:")) {
+            config.addDataSourceProperty("connectTimeout", "4000");
+            config.addDataSourceProperty("socketTimeout", "15000");
         }
+        return new HikariDataSource(config);
+    }
 
+    private static Connection connect() throws SQLException {
+        // Embedded fixtures have independent lifetimes, and must never borrow a production connection.
+        String url = properties.getProperty("db.url","");
+        if (url.startsWith("jdbc:h2:mem:"))
+            return DriverManager.getConnection(url,properties.getProperty("db.username"),properties.getProperty("db.password"));
         try {
-            if (!bounded) return DriverManager.getConnection(url, user, password);
-            Properties connection = new Properties();
-            connection.setProperty("user", user);
-            connection.setProperty("password", password);
-            connection.setProperty("connectTimeout", "4000");
-            connection.setProperty("socketTimeout", "15000");
-            return DriverManager.getConnection(url, connection);
-        } catch (SQLException e) {
-            System.err.println("Unable to connect to the MySQL database. Please check the database server and configuration.");
-            throw e;
+            return source().getConnection();
+        } catch (RuntimeException invalid) {
+            throw new SQLException("Database connection configuration unavailable");
         }
+    }
+
+    public static synchronized void shutdown() {
+        stopped = true;
+        if (pool != null) pool.close();
+        pool = null;
     }
 
     public static void testConnection() {

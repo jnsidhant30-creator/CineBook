@@ -398,6 +398,12 @@ public class BookingController {
         seatMapRefreshTimer.start();
     }
     
+    void stopDashboardTimers() {
+        historyTasks.close();
+        stopSeatMapPolling();
+        stopHoldCountdown();
+    }
+
     private void stopSeatMapPolling() {
         if (seatMapRefreshTimer != null) {
             seatMapRefreshTimer.stop();
@@ -952,128 +958,69 @@ public class BookingController {
      * Loads the current logged-in user's booking history from MySQL (Phase 14).
      * Strictly queries database with WHERE user_id = ? ORDER BY booking_date DESC.
      */
+    private final com.movieticket.util.WindowTasks historyTasks =
+            new com.movieticket.util.WindowTasks("booking-history-", 1, 2);
+    private boolean loadingHistory;
+    private java.util.concurrent.Future<?> reviewRequest;
+
     public void loadUserBookingHistory() {
-        User currentUser = UserSession.getInstance().getCurrentUser();
-        if (currentUser == null) {
-            if (historyView != null) historyView.setEmptyStateVisible(true);
-            return;
-        }
-
-        if (historyView == null) return;
-
+        User owner = UserSession.getInstance().getCurrentUser();
+        if (owner==null || historyView==null || loadingHistory) return;
+        loadingHistory = true;
         historyView.clearBookings();
-
-        try {
-            List<Booking> userBookings = bookingDAO.getBookingsByUser(currentUser.getUserId());
-
-            if (userBookings.isEmpty()) {
-                historyView.setEmptyStateVisible(true);
-                return;
+        historyView.getRefreshButton().setEnabled(false);
+        historyTasks.submit(() -> bookingDAO.history(owner.getUserId()), rows -> {
+            loadingHistory = false;
+            if (owner!=UserSession.getInstance().getCurrentUser() || !historyView.isDisplayable()) return;
+            historyView.getRefreshButton().setEnabled(true);
+            historyView.setEmptyStateVisible(rows.isEmpty());
+            var format=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+            for (var row : rows) {
+                var b=row.booking();
+                historyView.addBookingCard("BKG"+b.getBookingId(),b.getBookingDate().format(format),
+                        java.util.Objects.toString(row.title(),"—"),java.util.Objects.toString(row.theatre(),"—"),
+                        "Screen 1",java.util.Objects.toString(row.date(),"—"),java.util.Objects.toString(row.time(),"—"),
+                        row.seats().isEmpty() ? "—" : String.join(", ",row.seats()),row.seats().size(),
+                        b.getTotalAmount()==null ? "₹0.00" : "₹"+b.getTotalAmount().setScale(2,java.math.RoundingMode.HALF_UP),
+                        b.getStatus(),java.util.Objects.toString(row.method(),"N/A"),
+                        java.util.Objects.toString(row.transaction(),"N/A"),row.refund());
             }
-
-            historyView.setEmptyStateVisible(false);
-            DateTimeFormatter dtf = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-
-            for (Booking b : userBookings) {
-                Optional<Show> optShow = showDAO.getShowById(b.getShowId());
-                String movieTitle = "—";
-                String theatreName = "—";
-                String screen = "Screen 1";
-                String showDate = "—";
-                String showTime = "—";
-
-                if (optShow.isPresent()) {
-                    Show show = optShow.get();
-                    Optional<Movie> optMovie = movieDAO.getMovieById(show.getMovieId());
-                    movieTitle = optMovie.map(Movie::getTitle).orElse("Movie #" + show.getMovieId());
-
-                    Optional<Theatre> optTheatre = theatreDAO.getTheatreById(show.getTheatreId());
-                    theatreName = optTheatre.map(Theatre::getTheatreName).orElse("Theatre #" + show.getTheatreId());
-
-                    screen = show.getScreenNumber() != null ? show.getScreenNumber() : "Screen 1";
-                    showDate = show.getShowDate() != null ? show.getShowDate().toString() : "—";
-                    showTime = show.getShowTime() != null ? show.getShowTime().toString() : "—";
-                }
-
-                List<String> seatNumbers = bookingDAO.getSeatNumbersForBooking(b.getBookingId());
-                String seatsStr = seatNumbers.isEmpty() ? "—" : String.join(", ", seatNumbers);
-                int ticketCount = seatNumbers.size();
-
-                String formattedDate = b.getBookingDate() != null ? b.getBookingDate().format(dtf) : "—";
-                String formattedAmount = b.getTotalAmount() != null ? "₹" + b.getTotalAmount().setScale(2) : "₹0.00";
-
-                Optional<com.movieticket.model.Payment> optPayment = paymentService.getPaymentByBookingId(b.getBookingId());
-                String paymentMethod = optPayment.map(com.movieticket.model.Payment::getPaymentMethod).orElse("N/A");
-                String txnId = optPayment.map(com.movieticket.model.Payment::getTransactionId).orElse("N/A");
-
-                com.movieticket.model.Refund refund = null;
-                if ("CANCELLED".equalsIgnoreCase(b.getStatus())) {
-                    refund = new com.movieticket.dao.CancellationDAO().getRefundByBookingId(b.getBookingId());
-                }
-
-                historyView.addBookingCard(
-                        "BKG" + b.getBookingId(),
-                        formattedDate,
-                        movieTitle,
-                        theatreName,
-                        screen,
-                        showDate,
-                        showTime,
-                        seatsStr,
-                        ticketCount,
-                        formattedAmount,
-                        b.getStatus(),
-                        paymentMethod,
-                        txnId,
-                        refund
-                );
-            }
-        } catch (Exception ex) {
-            System.err.println("[BookingController] Error loading user booking history: " + ex.getMessage());
-            JOptionPane.showMessageDialog(historyView,
-                    "Unable to load booking history.\nPlease check the database connection.",
-                    "Database Error", JOptionPane.ERROR_MESSAGE);
-        }
+        }, error -> {
+            loadingHistory=false;
+            if (owner!=UserSession.getInstance().getCurrentUser() || !historyView.isDisplayable()) return;
+            historyView.getRefreshButton().setEnabled(true);
+            JOptionPane.showMessageDialog(historyView,"Unable to load booking history. Check your connection.");
+        });
     }
-    
+
     private void updateReviewButtonsVisibility() {
-        String selectedId = historyView.getSelectedBookingId();
-        if (selectedId == null) {
-            historyView.getBtnRateMovie().setVisible(false);
-            historyView.getBtnRateTheatre().setVisible(false);
-            return;
-        }
-
+        if (reviewRequest!=null) reviewRequest.cancel(true);
+        historyView.getBtnRateMovie().setVisible(false);
+        historyView.getBtnRateTheatre().setVisible(false);
+        String selected=historyView.getSelectedBookingId();
+        User owner=UserSession.getInstance().getCurrentUser();
+        if (selected==null || owner==null) return;
         int bookingId;
-        try {
-            bookingId = Integer.parseInt(selectedId.replaceAll("[^0-9]", ""));
-        } catch (NumberFormatException e) {
-            return;
-        }
-
-        User currentUser = UserSession.getInstance().getCurrentUser();
-        if (currentUser == null) return;
-
-        Optional<Booking> optBooking = bookingDAO.getBookingByIdAndUser(bookingId, currentUser.getUserId());
-        if (optBooking.isPresent()) {
-            Booking booking = optBooking.get();
-            boolean canReview = reviewController.canUserReview(currentUser.getUserId(), booking);
-            
-            historyView.getBtnRateMovie().setVisible(canReview);
-            historyView.getBtnRateTheatre().setVisible(canReview);
-            
-            if (canReview) {
-                com.movieticket.dao.ReviewDAO revDao = new com.movieticket.dao.ReviewDAO();
-                boolean ratedMovie = revDao.hasUserReviewedBooking(currentUser.getUserId(), booking.getBookingId(), true);
-                boolean ratedTheatre = revDao.hasUserReviewedBooking(currentUser.getUserId(), booking.getBookingId(), false);
-                
-                historyView.getBtnRateMovie().setText(ratedMovie ? "Movie Rated ✅" : "Rate Movie");
-                historyView.getBtnRateMovie().setEnabled(!ratedMovie);
-                
-                historyView.getBtnRateTheatre().setText(ratedTheatre ? "Theatre Rated ✅" : "Rate Theatre");
-                historyView.getBtnRateTheatre().setEnabled(!ratedTheatre);
-            }
-        }
+        try { bookingId=Integer.parseInt(selected.replaceAll("[^0-9]", "")); }
+        catch (NumberFormatException invalid) { return; }
+        int id=owner.getUserId();
+        record Reviews(boolean movie,boolean theatre) {}
+        reviewRequest=historyTasks.submit(() -> {
+            var booking=bookingDAO.getBookingByIdAndUser(bookingId,id);
+            if (booking.isEmpty() || !reviewController.canUserReview(id,booking.get())) return null;
+            var reviews=new com.movieticket.dao.ReviewDAO();
+            return new Reviews(reviews.hasUserReviewedBooking(id,bookingId,true),
+                    reviews.hasUserReviewedBooking(id,bookingId,false));
+        }, reviewed -> {
+            if (owner!=UserSession.getInstance().getCurrentUser() || reviewed==null || !historyView.isDisplayable()
+                    || !selected.equals(historyView.getSelectedBookingId())) return;
+            historyView.getBtnRateMovie().setVisible(true);
+            historyView.getBtnRateTheatre().setVisible(true);
+            historyView.getBtnRateMovie().setText(reviewed.movie() ? "Movie Rated" : "Rate Movie");
+            historyView.getBtnRateMovie().setEnabled(!reviewed.movie());
+            historyView.getBtnRateTheatre().setText(reviewed.theatre() ? "Theatre Rated" : "Rate Theatre");
+            historyView.getBtnRateTheatre().setEnabled(!reviewed.theatre());
+        }, error -> System.err.println("Could not verify review eligibility."));
     }
 
     private void handleRateAction(boolean isMovie) {

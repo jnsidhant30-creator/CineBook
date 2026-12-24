@@ -5,8 +5,6 @@ import com.movieticket.util.CineBookTheme;
 import com.movieticket.util.ThemeManager;
 import com.movieticket.view.components.CinematicBackgroundPanel;
 import com.movieticket.view.components.GlassCardPanel;
-import org.kordamp.ikonli.fontawesome5.FontAwesomeSolid;
-import org.kordamp.ikonli.swing.FontIcon;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -51,7 +49,6 @@ public class LoginFrame extends JFrame {
     private float brandingOffsetY = 10.0f;
     
     private int shakeOffsetX = 0;
-    private Timer slideFadeTimer;
     private boolean animationCompleted = false;
 
     // Original Login text for loading state
@@ -63,14 +60,22 @@ public class LoginFrame extends JFrame {
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         
         // Removed fixed dimensions to let it size naturally and fit the screen correctly
-        setMinimumSize(new Dimension(450, 700));
+        Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        setMinimumSize(new Dimension(Math.min(450,screen.width), Math.min(700,screen.height)));
         setResizable(true); // Allow resizing to avoid clipping
         
-        ThemeManager.applyWindowIcon(this);
+        ThemeManager.applyWindowIconAsync(this);
         initComponents();
         pack();
+        setSize(Math.min(getWidth(), screen.width), Math.min(getHeight(), screen.height));
         setLocationRelativeTo(null);
-        startIntroAnimation();
+        skipAnimation();
+        getRootPane().setDefaultButton(loginButton);
+        passwordField.addActionListener(e -> loginButton.doClick(0));
+        usernameField.addActionListener(e -> {
+            if (passwordField.getDocument().getLength() == 0) passwordField.requestFocusInWindow();
+            else loginButton.doClick(0);
+        });
         
         addWindowListener(new WindowAdapter() {
             @Override
@@ -81,9 +86,6 @@ public class LoginFrame extends JFrame {
     }
     
     private void cleanup() {
-        if (slideFadeTimer != null && slideFadeTimer.isRunning()) {
-            slideFadeTimer.stop();
-        }
         if (backgroundPanel != null) {
             backgroundPanel.cleanup();
         }
@@ -253,13 +255,13 @@ public class LoginFrame extends JFrame {
         
         clearButton = createOutlineButton(
             "Clear Fields",
-            FontIcon.of(FontAwesomeSolid.BROOM, 13, new Color(0, 180, 216)),
+            new Symbol(Glyph.BROOM, new Color(0, 180, 216)),
             new Color(0, 180, 216),
             new Color(0, 180, 216, 20)
         );
         exitButton = createOutlineButton(
             "Exit App",
-            FontIcon.of(FontAwesomeSolid.SIGN_OUT_ALT, 13, new Color(139, 92, 246)),
+            new Symbol(Glyph.SIGN_OUT_ALT, new Color(139, 92, 246)),
             new Color(139, 92, 246),
             new Color(139, 92, 246, 20)
         );
@@ -277,7 +279,7 @@ public class LoginFrame extends JFrame {
         noAccountLabel.setForeground(new Color(156, 163, 175));
         registerPromptPanel.add(noAccountLabel);
 
-        registerButton = new JButton("<html><u>Register here</u></html>");
+        registerButton = new JButton("Register here");
         registerButton.setFont(ThemeManager.getHeadingFont(Font.BOLD, 13));
         registerButton.setForeground(new Color(139, 92, 246));
         registerButton.setBorderPainted(false);
@@ -332,7 +334,9 @@ public class LoginFrame extends JFrame {
         };
         logoPanel.setOpaque(false);
         
-        JLabel actualLogo = new JLabel(ThemeManager.getMainLogoIcon(80, 80));
+        JLabel actualLogo = new JLabel();
+        actualLogo.setPreferredSize(new Dimension(80,80));
+        ThemeManager.loadLoginLogo(actualLogo);
         actualLogo.setHorizontalAlignment(SwingConstants.CENTER);
         logoPanel.add(actualLogo, BorderLayout.CENTER);
 
@@ -472,16 +476,12 @@ public class LoginFrame extends JFrame {
         panel.setPreferredSize(new Dimension(316, 48));
         panel.setBorder(new EmptyBorder(0, 12, 0, 12));
 
-        FontIcon leftIcon = FontIcon.of(
-            isPassword ? FontAwesomeSolid.LOCK : FontAwesomeSolid.USER, 
-            15, 
-            new Color(156, 163, 175) // person & lock silhouette in gray
-        );
+        Icon leftIcon = new Symbol(isPassword ? Glyph.LOCK : Glyph.USER, new Color(156,163,175));
         JLabel iconLabel = new JLabel(leftIcon);
         panel.add(iconLabel, BorderLayout.WEST);
 
         if (isPassword) {
-            eyeToggleButton = new JToggleButton(FontIcon.of(FontAwesomeSolid.EYE, 15, new Color(156, 163, 175)));
+            eyeToggleButton = new JToggleButton(new Symbol(Glyph.EYE, new Color(156, 163, 175)));
             eyeToggleButton.setFocusPainted(false);
             eyeToggleButton.setContentAreaFilled(false);
             eyeToggleButton.setBorderPainted(false);
@@ -489,10 +489,10 @@ public class LoginFrame extends JFrame {
             eyeToggleButton.addActionListener(e -> {
                 if (eyeToggleButton.isSelected()) {
                     passwordField.setEchoChar((char) 0);
-                    eyeToggleButton.setIcon(FontIcon.of(FontAwesomeSolid.EYE_SLASH, 15, new Color(0, 180, 216)));
+                    eyeToggleButton.setIcon(new Symbol(Glyph.EYE_SLASH, new Color(0, 180, 216)));
                 } else {
                     passwordField.setEchoChar('•');
-                    eyeToggleButton.setIcon(FontIcon.of(FontAwesomeSolid.EYE, 15, new Color(156, 163, 175)));
+                    eyeToggleButton.setIcon(new Symbol(Glyph.EYE, new Color(156, 163, 175)));
                 }
             });
             panel.add(field, BorderLayout.CENTER);
@@ -582,6 +582,38 @@ public class LoginFrame extends JFrame {
         return btn;
     }
 
+    // Small vector glyphs avoid loading and decompressing the entire icon font at login.
+    private enum Glyph { LOCK, USER, EYE, EYE_SLASH, BROOM, SIGN_OUT_ALT }
+    private record Symbol(Glyph glyph, Color color) implements Icon {
+        public int getIconWidth() { return 16; }
+        public int getIconHeight() { return 16; }
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D pen = (Graphics2D) g.create(x,y,16,16);
+            pen.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
+            pen.setStroke(new BasicStroke(1.6f));
+            pen.setColor(color);
+            switch (glyph) {
+                case USER -> { pen.fillOval(5,1,6,6); pen.fillRoundRect(2,9,12,6,5,5); }
+                case LOCK -> { pen.drawRoundRect(5,2,6,9,5,5); pen.fillRoundRect(2,7,12,8,3,3); }
+                case EYE, EYE_SLASH -> {
+                    pen.drawOval(1,4,14,8);
+                    pen.fillOval(6,6,4,4);
+                    if (glyph==Glyph.EYE_SLASH) pen.drawLine(2,1,14,15);
+                }
+                case BROOM -> {
+                    pen.drawLine(14,1,8,8);
+                    pen.fillPolygon(new int[]{2,5,9,12,8},new int[]{13,7,6,10,14},5);
+                }
+                case SIGN_OUT_ALT -> {
+                    pen.drawPolyline(new int[]{7,2,2,7},new int[]{2,2,14,14},4);
+                    pen.drawLine(6,8,14,8);
+                    pen.drawPolyline(new int[]{10,14,10},new int[]{4,8,12},3);
+                }
+            }
+            pen.dispose();
+        }
+    }
+
     private JButton createOutlineButton(String text, Icon icon, Color fgColor, Color hoverBgColor) {
         JButton btn = new JButton(text) {
             private boolean isHovered = false;
@@ -641,61 +673,9 @@ public class LoginFrame extends JFrame {
         return btn;
     }
 
-    private void startIntroAnimation() {
-        cardAlpha = 0.0f;
-        cardOffsetY = 15.0f;
-        logoAlpha = 0.0f;
-        logoScale = 0.96f;
-        titleAlpha = 0.0f;
-        brandingOffsetY = 10.0f;
-
-        slideFadeTimer = new Timer(16, null);
-        long startTime = System.currentTimeMillis();
-        slideFadeTimer.addActionListener(e -> {
-            long elapsed = System.currentTimeMillis() - startTime;
-            
-            // Logo & Title branding animation
-            if (elapsed > 100) {
-                float progress = Math.min(1.0f, (elapsed - 100) / 400.0f);
-                float eased = (float) (1.0 - Math.pow(1.0 - progress, 3));
-                logoAlpha = eased;
-                logoScale = 0.96f + (0.04f * eased);
-            }
-            
-            if (elapsed > 250) {
-                float progress = Math.min(1.0f, (elapsed - 250) / 350.0f);
-                float eased = (float) (1.0 - Math.pow(1.0 - progress, 3));
-                titleAlpha = eased;
-                brandingOffsetY = 10.0f * (1.0f - eased);
-            }
-            
-            // Card fade and slide
-            if (elapsed > 350) {
-                float progress = Math.min(1.0f, (elapsed - 350) / 450.0f);
-                float eased = (float) (1.0 - Math.pow(1.0 - progress, 3));
-                cardAlpha = eased;
-                cardOffsetY = 20.0f * (1.0f - eased);
-            }
-            
-            if (elapsed > 800) {
-                animationCompleted = true;
-                slideFadeTimer.stop();
-                usernameField.requestFocusInWindow();
-            }
-            
-            if (logoPanel != null) logoPanel.repaint();
-            if (appNamePanel != null) appNamePanel.repaint();
-            if (brandingPanel != null) brandingPanel.repaint();
-            cardPanel.repaint();
-            cardPanel.getParent().validate();
-        });
-        slideFadeTimer.start();
-    }
-
     public void skipAnimation() {
         if (!animationCompleted) {
             animationCompleted = true;
-            if (slideFadeTimer != null && slideFadeTimer.isRunning()) slideFadeTimer.stop();
             logoAlpha = 1.0f;
             logoScale = 1.0f;
             titleAlpha = 1.0f;
@@ -712,6 +692,7 @@ public class LoginFrame extends JFrame {
     }
 
     public void showError(String message) {
+        setLoading(false);
         errorLabel.setText(message);
         errorLabel.setVisible(true);
         loginButton.setText(LOGIN_TEXT);
@@ -729,19 +710,15 @@ public class LoginFrame extends JFrame {
 
     public void showSuccess(Runnable onComplete) {
         errorLabel.setVisible(false);
-        loginButton.setText(" LOGIN SUCCESSFUL");
-        loginButton.setIcon(org.kordamp.ikonli.swing.FontIcon.of(org.kordamp.ikonli.fontawesome5.FontAwesomeSolid.CHECK_CIRCLE, 14, Color.WHITE));
-        
-        AnimationUtils.animate(600, (raw, eased) -> {
-            cardAlpha = 1.0f - (eased * 0.8f); 
-            backgroundPanel.setDarkOverlayOpacity(0.60f + (eased * 0.40f)); 
-            cardPanel.repaint();
-        }, () -> {
-            if (onComplete != null) onComplete.run();
-        });
+        loginButton.setText("OPENING DASHBOARD...");
+        if (onComplete != null) onComplete.run();
     }
 
     public void setLoading(boolean loading) {
+        usernameField.setEditable(!loading);
+        passwordField.setEditable(!loading);
+        registerButton.setEnabled(!loading);
+        clearButton.setText(loading ? "Cancel" : "Clear Fields");
         if (loading) {
             errorLabel.setVisible(false);
             loginButton.setText(LOADING_TEXT);
@@ -762,6 +739,7 @@ public class LoginFrame extends JFrame {
     public void clearFields() {
         usernameField.setText("");
         passwordField.setText("");
+        if (eyeToggleButton.isSelected()) eyeToggleButton.doClick(0);
         errorLabel.setVisible(false);
     }
 }

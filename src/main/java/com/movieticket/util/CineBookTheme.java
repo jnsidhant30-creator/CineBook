@@ -61,14 +61,46 @@ public class CineBookTheme {
         return currentTheme;
     }
 
+    private static volatile ThemeType saved;
+    private static volatile boolean systemDark = true;
+
+    /** Read preferences and system appearance before handing UI construction to Swing. */
+    public static void prepare() {
+        try {
+            saved = ThemeType.valueOf(prefs.get(PREF_THEME, ThemeType.SYSTEM.name()));
+        } catch (IllegalArgumentException invalid) {
+            saved = ThemeType.SYSTEM;
+        }
+        if (saved == ThemeType.SYSTEM) systemDark = isSystemDarkMode();
+    }
+
     public static void setTheme(ThemeType theme) {
+        apply(theme);
+        if (saved == theme) return;
+        saved = theme;
+        new SwingWorker<Void,Void>() {
+            @Override protected Void doInBackground() {
+                synchronized (prefs) {
+                    if (saved == theme) prefs.put(PREF_THEME, theme.name());
+                }
+                if (theme == ThemeType.SYSTEM) systemDark = isSystemDarkMode();
+                return null;
+            }
+            @Override protected void done() {
+                try { get(); }
+                catch (Exception ex) { System.err.println("Could not save appearance settings."); }
+                if (theme == ThemeType.SYSTEM && currentTheme == theme &&
+                        com.formdev.flatlaf.FlatLaf.isLafDark() != systemDark) apply(theme);
+            }
+        }.execute();
+    }
+
+    private static void apply(ThemeType theme) {
         currentTheme = theme;
-        prefs.put(PREF_THEME, theme.name());
-        
         boolean isDark = theme == ThemeType.DARK;
         
         if (theme == ThemeType.SYSTEM) {
-            isDark = isSystemDarkMode();
+            isDark = systemDark;
         }
 
         if (isDark) {
@@ -83,7 +115,7 @@ public class CineBookTheme {
         ThemeManager.syncColors();
         
         for (Window window : Window.getWindows()) {
-            SwingUtilities.updateComponentTreeUI(window);
+            if (window.isDisplayable()) SwingUtilities.updateComponentTreeUI(window);
         }
     }
 
@@ -141,14 +173,8 @@ public class CineBookTheme {
     }
 
     public static void install() {
-        String savedThemeStr = prefs.get(PREF_THEME, ThemeType.SYSTEM.name());
-        ThemeType loadedTheme;
-        try {
-            loadedTheme = ThemeType.valueOf(savedThemeStr);
-        } catch (IllegalArgumentException e) {
-            loadedTheme = ThemeType.SYSTEM;
-        }
-        setTheme(loadedTheme);
+        if (saved == null) prepare();
+        apply(saved);
     }
 
     private static void setupUIManager(boolean isDark) {

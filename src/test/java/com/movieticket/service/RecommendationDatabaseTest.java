@@ -166,4 +166,24 @@ class RecommendationDatabaseTest {
         assertTrue(dao.bookableShows(1).isEmpty());
         assertTrue(chat.screenings(false).isEmpty());
     }
+
+    @Test void historyJoinsSeatsPaymentsAndRefundsOnlyForOwner() throws SQLException {
+        try (var s=fixture.createStatement()) {
+            s.execute("""
+                CREATE TABLE payments(payment_id INT, booking_id INT, transaction_id VARCHAR, payment_method VARCHAR);
+                INSERT INTO bookings(booking_id,user_id,show_id,booking_date,total_amount,status)
+                    VALUES(4,1,10,NOW(),220,'CANCELLED'),(5,2,11,NOW(),100,'CONFIRMED');
+                INSERT INTO booking_details VALUES(4,2),(4,3),(5,1);
+                INSERT INTO payments VALUES(1,4,'fixture','card');
+                INSERT INTO refunds VALUES(4,'fixture',220,'SUCCESS',NOW());
+                """);
+        }
+        var data=new BookingDAO().history(1);
+        assertEquals(1,data.size());
+        var row=data.getFirst();
+        assertEquals(List.of("C1","E1"),row.seats());
+        assertEquals("Seed",row.title());
+        assertEquals("card",row.method());
+        assertEquals("SUCCESS",row.refund().getStatus());
+    }
 }

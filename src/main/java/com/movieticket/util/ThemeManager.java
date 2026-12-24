@@ -61,29 +61,17 @@ public class ThemeManager {
         DANGER_COLOR   = CineBookTheme.DANGER_COLOR;
     }
 
-    private static String brandFontFamily   = "Segoe UI";
-    private static String headingFontFamily = "Segoe UI";
-    private static String bodyFontFamily    = "Segoe UI";
+    private static final String family = java.io.File.separatorChar == '\\' ? "Segoe UI" : Font.SANS_SERIF;
+    private static final java.util.Map<Integer,Font> fonts = new java.util.concurrent.ConcurrentHashMap<>();
 
-    static {
-        try {
-            GraphicsEnvironment ge = GraphicsEnvironment.getLocalGraphicsEnvironment();
-            Set<String> availableFonts = new HashSet<>(Arrays.asList(ge.getAvailableFontFamilyNames()));
-
-            brandFontFamily   = availableFonts.contains("Montserrat") ? "Montserrat" : (availableFonts.contains("Poppins") ? "Poppins" : "Segoe UI");
-            headingFontFamily = availableFonts.contains("Poppins") ? "Poppins" : (availableFonts.contains("Montserrat") ? "Montserrat" : "Segoe UI");
-            bodyFontFamily    = availableFonts.contains("Inter") ? "Inter" : (availableFonts.contains("Segoe UI") ? "Segoe UI" : Font.SANS_SERIF);
-        } catch (Exception e) {
-            brandFontFamily   = Font.SANS_SERIF;
-            headingFontFamily = Font.SANS_SERIF;
-            bodyFontFamily    = Font.SANS_SERIF;
-        }
+    public static String getFontFamily() { return family; }
+    public static Font getFont(int style, float size) {
+        int points = (int)size;
+        if (points < 1 || points > 96) return new Font(family,style,points);
+        return fonts.computeIfAbsent(points * 4 + style, ignored -> new Font(family,style,points));
     }
-
-    public static String getFontFamily() { return headingFontFamily; }
-    public static Font getFont(int style, float size) { return new Font(bodyFontFamily, style, (int) size); }
-    public static Font getHeadingFont(int style, float size) { return new Font(headingFontFamily, style, (int) size); }
-    public static Font getBrandFont(int style, float size) { return new Font(brandFontFamily, style, (int) size); }
+    public static Font getHeadingFont(int style, float size) { return getFont(style, size); }
+    public static Font getBrandFont(int style, float size) { return getFont(style, size); }
 
     public static Font getAppTitleFont() { return getBrandFont(Font.BOLD, 28); }
     public static Font getPageTitleFont() { return getHeadingFont(Font.BOLD, 22); }
@@ -262,7 +250,14 @@ public class ThemeManager {
     public static final String APP_DISPLAY_NAME = "CineBook";
     public static final String APP_SUBTITLE     = "Movie Ticket Management System";
 
+    private static final java.util.Map<String,Image> brandImages = new java.util.concurrent.ConcurrentHashMap<>();
     public static Image loadImageResource(String resourcePath) {
+        if (resourcePath.equals("/images/app-icon.png") || resourcePath.equals("/images/logo.png"))
+            return brandImages.computeIfAbsent(resourcePath, ThemeManager::readResource);
+        return readResource(resourcePath);
+    }
+
+    private static Image readResource(String resourcePath) {
         try {
             java.net.URL imgUrl = ThemeManager.class.getResource(resourcePath);
             if (imgUrl != null) return javax.imageio.ImageIO.read(imgUrl);
@@ -283,17 +278,41 @@ public class ThemeManager {
         return getLogoIcon(width, height);
     }
 
+    public static void applyWindowIconAsync(Window window) {
+        new SwingWorker<Image,Void>() {
+            protected Image doInBackground() { return loadImageResource("/images/app-icon.png"); }
+            protected void done() {
+                try { if (window.isDisplayable()) window.setIconImage(get()); }
+                catch (Exception failure) { System.err.println("Application icon unavailable."); }
+            }
+        }.execute();
+    }
+
+    public static void loadLoginLogo(JLabel label) {
+        new SwingWorker<Image,Void>() {
+            protected Image doInBackground() {
+                Image original = loadImageResource("/images/logo.png");
+                if (original == null) return null;
+                var result = new java.awt.image.BufferedImage(80,80,java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                Graphics2D g = result.createGraphics();
+                try {
+                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                    g.drawImage(original,0,0,80,80,null);
+                } finally { g.dispose(); }
+                return result;
+            }
+            protected void done() {
+                try { if (label.isDisplayable() && get()!=null) label.setIcon(new ImageIcon(get())); }
+                catch (Exception failure) { System.err.println("Login logo unavailable."); }
+            }
+        }.execute();
+    }
+
     public static void applyWindowIcon(Window window) {
         if (window == null) return;
         try {
-            java.util.List<Image> icons = new java.util.ArrayList<>();
-            int[] sizes = {16, 32, 48, 64, 128, 256};
-            for (int s : sizes) {
-                Image img = loadImageResource("/images/app-icon.png");
-                if (img != null) icons.add(img.getScaledInstance(s, s, Image.SCALE_SMOOTH));
-                else icons.add(createFallbackIconImage(s, s));
-            }
-            if (!icons.isEmpty()) window.setIconImages(icons);
+            Image icon = loadImageResource("/images/app-icon.png");
+            window.setIconImage(icon != null ? icon : createFallbackIconImage(48,48));
         } catch (Exception e) {}
     }
 

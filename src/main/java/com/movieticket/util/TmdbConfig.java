@@ -79,9 +79,6 @@ public final class TmdbConfig {
         String img = System.getenv(ENV_IMG_URL);
         this.imageBaseUrl = (img != null && !img.isBlank()) ? img.trim() : DEFAULT_IMAGE_URL;
 
-        System.out.println("[TmdbConfig] TMDB token configured: true (length=" + this.token.length() + ")");
-        System.out.println("[TmdbConfig] TMDB base URL: " + this.baseUrl);
-        System.out.println("[TmdbConfig] TMDB image URL: " + this.imageBaseUrl);
     }
 
     private static String readKeyFromProperties() {

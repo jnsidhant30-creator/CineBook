@@ -6,7 +6,6 @@ import com.movieticket.view.components.PanelTransitionManager;
 
 import org.kordamp.ikonli.Ikon;
 import org.kordamp.ikonli.fontawesome5.FontAwesomeSolid;
-import org.kordamp.ikonli.swing.FontIcon;
 
 import javax.swing.*;
 import javax.swing.border.CompoundBorder;
@@ -118,7 +117,7 @@ public class UserDashboardFrame extends JFrame {
         ThemeManager.stylePrimaryButton(btnAiSearch);
         btnAiSearch.setPreferredSize(new Dimension(110, 38));
         btnAiSearch.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        btnAiSearch.setIcon(FontIcon.of(FontAwesomeSolid.MAGIC, 14, Color.WHITE));
+        btnAiSearch.setIcon(new DashboardIcon(FontAwesomeSolid.MAGIC, 14, Color.WHITE));
         
         centerHeaderPanel.add(headerSearchField);
         centerHeaderPanel.add(btnAiSearch);
@@ -129,7 +128,7 @@ public class UserDashboardFrame extends JFrame {
         profileBox.setOpaque(false);
 
         notificationBellButton = new JButton();
-        notificationBellButton.setIcon(FontIcon.of(FontAwesomeSolid.BELL, 20, CineBookTheme.TEXT_PRIMARY));
+        notificationBellButton.setIcon(new DashboardIcon(FontAwesomeSolid.BELL, 20, CineBookTheme.TEXT_PRIMARY));
         notificationBellButton.setFocusPainted(false);
         notificationBellButton.setContentAreaFilled(false);
         notificationBellButton.setBorderPainted(false);
@@ -149,7 +148,7 @@ public class UserDashboardFrame extends JFrame {
         bellPanel.add(notificationBellButton);
         bellPanel.add(notificationBadgeLabel);
 
-        JLabel avatarIcon = new JLabel(FontIcon.of(FontAwesomeSolid.USER_CIRCLE, 28, CineBookTheme.ACCENT_GOLD));
+        JLabel avatarIcon = new JLabel(new DashboardIcon(FontAwesomeSolid.USER_CIRCLE, 28, CineBookTheme.ACCENT_GOLD));
 
         JPanel profileText = new JPanel();
         profileText.setLayout(new BoxLayout(profileText, BoxLayout.Y_AXIS));
@@ -216,7 +215,7 @@ public class UserDashboardFrame extends JFrame {
         JPanel themePanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 6));
         themePanel.setOpaque(false);
         themePanel.setMaximumSize(new Dimension(190, 46));
-        JLabel themeLabel = new JLabel(FontIcon.of(FontAwesomeSolid.ADJUST, 16, CineBookTheme.TEXT_MUTED));
+        JLabel themeLabel = new JLabel(new DashboardIcon(FontAwesomeSolid.ADJUST, 16, CineBookTheme.TEXT_MUTED));
         themeComboBox = new JComboBox<>(CineBookTheme.ThemeType.values());
         ThemeManager.styleComboBox(themeComboBox);
         themeComboBox.setPreferredSize(new Dimension(140, 30));
@@ -245,33 +244,13 @@ public class UserDashboardFrame extends JFrame {
 
         add(sidebarPanel, BorderLayout.WEST);
 
-        // 3. Instantiate Real Views
+        // Build the browse shell first. Other cards are registered once on first access.
         movieListView = new MovieListView();
-        movieDetailsView = new MovieDetailsView();
-        showSelectionView = new ShowSelectionView();
-        seatSelectionView = new SeatSelectionView();
-        bookingConfirmationView = new BookingConfirmationView();
-        paymentSimulationView = new PaymentSimulationView();
-        bookingHistoryView = new BookingHistoryView();
-        watchlistView = new WatchlistView();
-        recommendationView = new RecommendationView(this);
-        movieAssistantView = new MovieAssistantView();
-        cinePointsWalletView = new CinePointsWalletView();
 
         // 4. Main Content Area with PanelTransitionManager
         transitionManager = new PanelTransitionManager();
 
         transitionManager.addPanel(movieListView, "Browse Movies");
-        transitionManager.addPanel(movieDetailsView, "Movie Details");
-        transitionManager.addPanel(showSelectionView, "Select Show");
-        transitionManager.addPanel(seatSelectionView, "Select Seats");
-        transitionManager.addPanel(bookingConfirmationView, "Confirm Booking");
-        transitionManager.addPanel(paymentSimulationView, "Payment");
-        transitionManager.addPanel(bookingHistoryView, "My Bookings");
-        transitionManager.addPanel(watchlistView, "My Watchlist");
-        transitionManager.addPanel(recommendationView, "Recommendations");
-        transitionManager.addPanel(movieAssistantView, "AI Assistant");
-        transitionManager.addPanel(cinePointsWalletView, "CinePoints");
 
         add(transitionManager, BorderLayout.CENTER);
 
@@ -291,7 +270,7 @@ public class UserDashboardFrame extends JFrame {
         button.setCursor(new Cursor(Cursor.HAND_CURSOR));
 
         if (iconCode != null) {
-            button.setIcon(FontIcon.of(iconCode, 18, CineBookTheme.TEXT_MUTED));
+            button.setIcon(new DashboardIcon(iconCode, 18, CineBookTheme.TEXT_MUTED));
             button.setIconTextGap(12);
         }
 
@@ -302,8 +281,8 @@ public class UserDashboardFrame extends JFrame {
                     button.setBackground(CineBookTheme.BG_CARD);
                     button.setForeground(CineBookTheme.TEXT_PRIMARY);
                     button.setBorder(BorderFactory.createEmptyBorder(10, 18, 10, 7)); // 3px shift
-                    if (button.getIcon() instanceof FontIcon) {
-                        ((FontIcon) button.getIcon()).setIconColor(CineBookTheme.ACCENT_CYAN);
+                    if (button.getIcon() instanceof DashboardIcon) {
+                        ((DashboardIcon) button.getIcon()).setIconColor(CineBookTheme.ACCENT_CYAN);
                     }
                 }
             }
@@ -314,8 +293,8 @@ public class UserDashboardFrame extends JFrame {
                     button.setBackground(CineBookTheme.BG_SECONDARY);
                     button.setForeground(CineBookTheme.TEXT_MUTED);
                     button.setBorder(BorderFactory.createEmptyBorder(10, 15, 10, 10));
-                    if (button.getIcon() instanceof FontIcon) {
-                        ((FontIcon) button.getIcon()).setIconColor(CineBookTheme.TEXT_MUTED);
+                    if (button.getIcon() instanceof DashboardIcon) {
+                        ((DashboardIcon) button.getIcon()).setIconColor(CineBookTheme.TEXT_MUTED);
                     }
                 }
             }
@@ -335,21 +314,35 @@ public class UserDashboardFrame extends JFrame {
                 btn.setBackground(CineBookTheme.BG_CARD_HOVER);
                 btn.setForeground(CineBookTheme.TEXT_PRIMARY);
                 btn.setBorder(BorderFactory.createMatteBorder(0, 4, 0, 0, CineBookTheme.ACCENT_PURPLE));
-                if (btn.getIcon() instanceof FontIcon) {
-                    ((FontIcon) btn.getIcon()).setIconColor(CineBookTheme.ACCENT_PURPLE);
+                if (btn.getIcon() instanceof DashboardIcon) {
+                    ((DashboardIcon) btn.getIcon()).setIconColor(CineBookTheme.ACCENT_PURPLE);
                 }
             } else {
                 btn.setBackground(CineBookTheme.BG_SECONDARY);
                 btn.setForeground(CineBookTheme.TEXT_MUTED);
                 btn.setBorder(BorderFactory.createEmptyBorder(10, 15, 10, 10));
-                if (btn.getIcon() instanceof FontIcon) {
-                    ((FontIcon) btn.getIcon()).setIconColor(CineBookTheme.TEXT_MUTED);
+                if (btn.getIcon() instanceof DashboardIcon) {
+                    ((DashboardIcon) btn.getIcon()).setIconColor(CineBookTheme.TEXT_MUTED);
                 }
             }
         }
     }
 
+    public void releaseResources() {
+        if (recommendationView != null) recommendationView.close();
+        if (movieAssistantView != null) movieAssistantView.close();
+    }
+
     public void showCard(String cardName) {
+        switch (cardName) {
+            case "Recommendations" -> getRecommendationView();
+            case "My Watchlist" -> getWatchlistView();
+            case "AI Assistant" -> getMovieAssistantView();
+            case "CinePoints" -> getCinePointsWalletView();
+            case "Select Show" -> getShowSelectionView();
+            case "Movie Details" -> getMovieDetailsView();
+            case "My Bookings" -> getBookingHistoryView();
+        }
         if (sidebarButtons.containsKey(cardName)) {
             setActiveSidebarButton(cardName);
         }
@@ -365,16 +358,76 @@ public class UserDashboardFrame extends JFrame {
 
     // View Getters
     public MovieListView getMovieListView() { return movieListView; }
-    public MovieDetailsView getMovieDetailsView() { return movieDetailsView; }
-    public ShowSelectionView getShowSelectionView() { return showSelectionView; }
-    public SeatSelectionView getSeatSelectionView() { return seatSelectionView; }
-    public BookingConfirmationView getBookingConfirmationView() { return bookingConfirmationView; }
-    public PaymentSimulationView getPaymentSimulationView() { return paymentSimulationView; }
-    public BookingHistoryView getBookingHistoryView() { return bookingHistoryView; }
-    public WatchlistView getWatchlistView() { return watchlistView; }
-    public RecommendationView getRecommendationView() { return recommendationView; }
-    public MovieAssistantView getMovieAssistantView() { return movieAssistantView; }
-    public CinePointsWalletView getCinePointsWalletView() { return cinePointsWalletView; }
+    public MovieDetailsView getMovieDetailsView() {
+        if (movieDetailsView == null) {
+            movieDetailsView = new MovieDetailsView();
+            transitionManager.addPanel(movieDetailsView, "Movie Details");
+        }
+        return movieDetailsView;
+    }
+    public ShowSelectionView getShowSelectionView() {
+        if (showSelectionView == null) {
+            showSelectionView = new ShowSelectionView();
+            transitionManager.addPanel(showSelectionView, "Select Show");
+        }
+        return showSelectionView;
+    }
+    public SeatSelectionView getSeatSelectionView() {
+        if (seatSelectionView == null) {
+            seatSelectionView = new SeatSelectionView();
+            transitionManager.addPanel(seatSelectionView, "Select Seats");
+        }
+        return seatSelectionView;
+    }
+    public BookingConfirmationView getBookingConfirmationView() {
+        if (bookingConfirmationView == null) {
+            bookingConfirmationView = new BookingConfirmationView();
+            transitionManager.addPanel(bookingConfirmationView, "Confirm Booking");
+        }
+        return bookingConfirmationView;
+    }
+    public PaymentSimulationView getPaymentSimulationView() {
+        if (paymentSimulationView == null) {
+            paymentSimulationView = new PaymentSimulationView();
+            transitionManager.addPanel(paymentSimulationView, "Payment");
+        }
+        return paymentSimulationView;
+    }
+    public BookingHistoryView getBookingHistoryView() {
+        if (bookingHistoryView == null) {
+            bookingHistoryView = new BookingHistoryView();
+            transitionManager.addPanel(bookingHistoryView, "My Bookings");
+        }
+        return bookingHistoryView;
+    }
+    public WatchlistView getWatchlistView() {
+        if (watchlistView == null) {
+            watchlistView = new WatchlistView();
+            transitionManager.addPanel(watchlistView, "My Watchlist");
+        }
+        return watchlistView;
+    }
+    public RecommendationView getRecommendationView() {
+        if (recommendationView == null) {
+            recommendationView = new RecommendationView(this);
+            transitionManager.addPanel(recommendationView, "Recommendations");
+        }
+        return recommendationView;
+    }
+    public MovieAssistantView getMovieAssistantView() {
+        if (movieAssistantView == null) {
+            movieAssistantView = new MovieAssistantView();
+            transitionManager.addPanel(movieAssistantView, "AI Assistant");
+        }
+        return movieAssistantView;
+    }
+    public CinePointsWalletView getCinePointsWalletView() {
+        if (cinePointsWalletView == null) {
+            cinePointsWalletView = new CinePointsWalletView();
+            transitionManager.addPanel(cinePointsWalletView, "CinePoints");
+        }
+        return cinePointsWalletView;
+    }
     public com.movieticket.view.components.UserActivityCard getUserActivityCard() { return userActivityCard; }
     public CardLayout getCardLayout() { return transitionManager.getCardLayout(); }
     public JPanel getMainContentPanel() { return transitionManager; }

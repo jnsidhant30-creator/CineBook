@@ -55,6 +55,50 @@ public class BookingDAO {
         return Optional.empty();
     }
 
+    public record HistoryRow(Booking booking, String title, String theatre, String date, String time,
+                             List<String> seats, String method, String transaction, com.movieticket.model.Refund refund) {}
+
+    /** One ordered result set for the history cards, including bookings without a payment or seats. */
+    public List<HistoryRow> history(int userId) throws SQLException {
+        String sql = """
+                SELECT b.*, m.title, t.theatre_name, s.show_date, s.show_time, a.seat_number,
+                       p.payment_method, p.transaction_id, r.refund_reference, r.refund_amount, r.status refund_status
+                FROM bookings b
+                LEFT JOIN shows s ON s.show_id=b.show_id
+                LEFT JOIN movies m ON m.movie_id=s.movie_id
+                LEFT JOIN theatres t ON t.theatre_id=s.theatre_id
+                LEFT JOIN booking_details d ON d.booking_id=b.booking_id
+                LEFT JOIN seats a ON a.seat_id=d.seat_id
+                LEFT JOIN payments p ON p.payment_id=(SELECT MAX(payment_id) FROM payments WHERE booking_id=b.booking_id)
+                LEFT JOIN refunds r ON b.status='CANCELLED' AND r.booking_id=b.booking_id
+                WHERE b.user_id=? ORDER BY b.booking_date DESC,b.booking_id DESC,a.seat_number
+                """;
+        try (var c=DatabaseConnection.getConnection(); var stmt=c.prepareStatement(sql)) {
+            stmt.setInt(1,userId);
+            stmt.setQueryTimeout(8);
+            List<HistoryRow> rows=new ArrayList<>();
+            try (var rs=stmt.executeQuery()) {
+                while (rs.next()) {
+                    if (rows.isEmpty() || rows.getLast().booking().getBookingId()!=rs.getInt("booking_id")) {
+                        com.movieticket.model.Refund refund=null;
+                        if (rs.getString("refund_status")!=null) {
+                            refund=new com.movieticket.model.Refund();
+                            refund.setStatus(rs.getString("refund_status"));
+                            refund.setRefundAmount(rs.getBigDecimal("refund_amount"));
+                            refund.setRefundReference(rs.getString("refund_reference"));
+                        }
+                        rows.add(new HistoryRow(mapResultSetToBooking(rs),rs.getString("title"),
+                                rs.getString("theatre_name"),rs.getString("show_date"),rs.getString("show_time"),
+                                new ArrayList<>(),rs.getString("payment_method"),rs.getString("transaction_id"),refund));
+                    }
+                    String seat=rs.getString("seat_number");
+                    if (seat!=null && !rows.getLast().seats().contains(seat)) rows.getLast().seats().add(seat);
+                }
+            }
+            return rows;
+        }
+    }
+
     public List<Booking> getBookingsByUser(int userId) {
         List<Booking> bookings = new ArrayList<>();
         String sql = "SELECT * FROM bookings WHERE user_id = ? ORDER BY booking_date DESC, booking_id DESC";

@@ -14,11 +14,18 @@ import java.util.function.Consumer;
  */
 public class NotificationController {
 
-    private final NotificationDAO notificationDAO;
+    private NotificationDAO notificationDAO;
+    private boolean checking;
+
+    // Called only from background work. Its constructor checks the notification schema.
+    private synchronized NotificationDAO dao() {
+        if (notificationDAO == null) notificationDAO = new NotificationDAO();
+        return notificationDAO;
+    }
     private NotificationDialog notificationDialog;
 
     public NotificationController() {
-        this.notificationDAO = new NotificationDAO();
+
     }
 
     public NotificationController(NotificationDAO notificationDAO) {
@@ -29,17 +36,19 @@ public class NotificationController {
      * Asynchronously loads unread count and notifies UI badge callback.
      */
     public void updateUnreadBadgeCount(int userId, Consumer<Integer> badgeCallback) {
-        if (userId <= 0) return;
+        if (userId <= 0 || checking) return;
+        checking = true;
         SwingWorker<Integer, Void> worker = new SwingWorker<>() {
             @Override
             protected Integer doInBackground() {
-                notificationDAO.generateShowRemindersForUser(userId);
-                return notificationDAO.getUnreadCount(userId);
+                dao().generateShowRemindersForUser(userId);
+                return dao().getUnreadCount(userId);
             }
 
             @Override
             protected void done() {
                 try {
+                    checking = false;
                     int unread = get();
                     if (badgeCallback != null) {
                         badgeCallback.accept(unread);
@@ -88,9 +97,9 @@ public class NotificationController {
 
             @Override
             protected List<Notification> doInBackground() {
-                notificationDAO.generateShowRemindersForUser(userId);
-                unreadCount = notificationDAO.getUnreadCount(userId);
-                return notificationDAO.getUserNotifications(userId);
+                dao().generateShowRemindersForUser(userId);
+                unreadCount = dao().getUnreadCount(userId);
+                return dao().getUserNotifications(userId);
             }
 
             @Override
@@ -115,7 +124,7 @@ public class NotificationController {
         SwingWorker<Boolean, Void> worker = new SwingWorker<>() {
             @Override
             protected Boolean doInBackground() {
-                return notificationDAO.markAsRead(notificationId);
+                return dao().markAsRead(notificationId);
             }
 
             @Override
@@ -130,7 +139,7 @@ public class NotificationController {
         SwingWorker<Boolean, Void> worker = new SwingWorker<>() {
             @Override
             protected Boolean doInBackground() {
-                return notificationDAO.markAllAsRead(userId);
+                return dao().markAllAsRead(userId);
             }
 
             @Override
@@ -169,7 +178,7 @@ public class NotificationController {
         SwingWorker<Void, Void> worker = new SwingWorker<>() {
             @Override
             protected Void doInBackground() {
-                notificationDAO.notifyAllUsersAboutNewMovie(movieTitle);
+                dao().notifyAllUsersAboutNewMovie(movieTitle);
                 return null;
             }
         };
@@ -180,7 +189,7 @@ public class NotificationController {
         SwingWorker<Boolean, Void> worker = new SwingWorker<>() {
             @Override
             protected Boolean doInBackground() {
-                return notificationDAO.createNotification(n);
+                return dao().createNotification(n);
             }
         };
         worker.execute();

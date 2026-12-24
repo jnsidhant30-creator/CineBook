@@ -7,7 +7,6 @@ import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import org.kordamp.ikonli.fontawesome5.FontAwesomeSolid;
-import org.kordamp.ikonli.swing.FontIcon;
 
 /**
  * User Movie Browsing screen â€” Premium Cinema Dashboard.
@@ -116,7 +115,7 @@ public class MovieListView extends JPanel {
         controlsBar.add(searchField);
 
         searchButton = new JButton("Search");
-        searchButton.setIcon(FontIcon.of(FontAwesomeSolid.SEARCH, 12, Color.WHITE));
+        searchButton.setIcon(new DashboardIcon(FontAwesomeSolid.SEARCH, 12, Color.WHITE));
         ThemeManager.stylePrimaryButton(searchButton);
         searchButton.setPreferredSize(new Dimension(95, 40));
         controlsBar.add(searchButton);
@@ -141,7 +140,7 @@ public class MovieListView extends JPanel {
         controlsBar.add(dateFilterCombo);
 
         refreshButton = new JButton(" Refresh Latest");
-        refreshButton.setIcon(FontIcon.of(FontAwesomeSolid.SYNC_ALT, 13, Color.WHITE));
+        refreshButton.setIcon(new DashboardIcon(FontAwesomeSolid.SYNC_ALT, 13, Color.WHITE));
         ThemeManager.styleSecondaryButton(refreshButton);
         refreshButton.setPreferredSize(new Dimension(150, 40));
         refreshButton.setToolTipText("Refresh and synchronize latest Bollywood, Regional & International movies from TMDB");
@@ -193,7 +192,7 @@ public class MovieListView extends JPanel {
         heroTitleLabel.setForeground(CineBookTheme.TEXT_PRIMARY);
 
         heroMetaLabel = new JLabel("");
-        heroMetaLabel.setIcon(FontIcon.of(FontAwesomeSolid.STAR, 12, CineBookTheme.ACCENT_GOLD));
+        heroMetaLabel.setIcon(new DashboardIcon(FontAwesomeSolid.STAR, 12, CineBookTheme.ACCENT_GOLD));
         heroMetaLabel.setFont(ThemeManager.getFont(Font.PLAIN, 12));
         heroMetaLabel.setForeground(CineBookTheme.ACCENT_GOLD);
 
@@ -211,13 +210,13 @@ public class MovieListView extends JPanel {
         btnWatchTrailer.setFont(ThemeManager.getFont(Font.BOLD, 11));
 
         btnBookTickets = new JButton(" BOOK TICKETS");
-        btnBookTickets.setIcon(FontIcon.of(FontAwesomeSolid.TICKET_ALT, 12, Color.WHITE));
+        btnBookTickets.setIcon(new DashboardIcon(FontAwesomeSolid.TICKET_ALT, 12, Color.WHITE));
         ThemeManager.stylePrimaryButton(btnBookTickets);
         btnBookTickets.setPreferredSize(new Dimension(140, 32));
         btnBookTickets.setFont(ThemeManager.getFont(Font.BOLD, 11));
         
         btnFavorite = new JButton(" FAVOURITE");
-        btnFavorite.setIcon(FontIcon.of(FontAwesomeSolid.HEART, 12, CineBookTheme.TEXT_MUTED));
+        btnFavorite.setIcon(new DashboardIcon(FontAwesomeSolid.HEART, 12, CineBookTheme.TEXT_MUTED));
         ThemeManager.styleSecondaryButton(btnFavorite);
         btnFavorite.setPreferredSize(new Dimension(120, 32));
         btnFavorite.setFont(ThemeManager.getFont(Font.BOLD, 11));
@@ -317,7 +316,7 @@ public class MovieListView extends JPanel {
         header.setBorder(new EmptyBorder(0, 40, 10, 40));
         JLabel title = new JLabel(titleText);
         if (icon != null) {
-            title.setIcon(FontIcon.of(icon, 16, CineBookTheme.ACCENT_CYAN));
+            title.setIcon(new DashboardIcon(icon, 16, CineBookTheme.ACCENT_CYAN));
             title.setIconTextGap(10);
         }
         title.setFont(ThemeManager.getFont(Font.BOLD, 18));
@@ -379,7 +378,7 @@ public class MovieListView extends JPanel {
         heroMetaLabel.setText(meta);
         
         String plot = "No description available.";
-        heroPlotLabel.setText("<html><body style='width: 450px;'>" + plot + "</body></html>");
+        heroPlotLabel.setText(plot);
         
         if (poster != null) {
             heroPoster.setIcon(new ImageIcon(poster));

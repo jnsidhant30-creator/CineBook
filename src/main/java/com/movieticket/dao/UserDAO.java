@@ -33,6 +33,19 @@ public class UserDAO {
         return -1;
     }
 
+    /** Authentication must distinguish an unreachable database from an unknown username. */
+    public Optional<User> authenticateLookup(String username) throws SQLException {
+        String sql = "SELECT user_id, username, password, role FROM users WHERE username = ? LIMIT 1";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setQueryTimeout(4);
+            stmt.setString(1, username);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? Optional.of(mapResultSetToUser(rs)) : Optional.empty();
+            }
+        }
+    }
+
     public Optional<User> findByUsername(String username) {
         String sql = "SELECT * FROM users WHERE username = ?";
         try (Connection conn = DatabaseConnection.getConnection();

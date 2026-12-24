@@ -12,7 +12,9 @@ import com.movieticket.view.UserDashboardFrame;
 
 import javax.swing.*;
 import java.util.Map;
-import java.util.Optional;
+import com.movieticket.util.WindowTasks;
+import java.util.concurrent.Future;
+import java.util.function.Consumer;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -27,8 +29,11 @@ public class AuthenticationController {
     private final UserDAO userDAO;
     private LoginFrame loginFrame;
     private RegisterFrame registerFrame;
-    private AdminDashboardFrame adminDashboardFrame;
-    private UserDashboardFrame userDashboardFrame;
+    private final WindowTasks tasks = new WindowTasks("cinebook-auth-", 1, 2);
+    private Future<?> pending;
+    private Timer cooldown;
+    private long generation;
+    private boolean busy, closed;
 
     public AuthenticationController(UserDAO userDAO) {
         this.userDAO = userDAO;
@@ -40,12 +45,16 @@ public class AuthenticationController {
                 loginFrame = new LoginFrame();
                 initLoginListeners();
                 loginFrame.setVisible(true);
-            } catch (Throwable t) {
-                try (java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.FileWriter("C:\\NSP\\MovieTicketManagementSystem\\crash.log", true))) {
-                    pw.println("Error in startApplication LoginFrame creation at " + java.time.LocalDateTime.now() + ":");
-                    t.printStackTrace(pw);
-                    pw.flush();
-                } catch (Exception ignored) {}
+                // Prime a single connection while the customer types. Lookup always queries the live account.
+                tasks.submit(() -> {
+                    try (var c = com.movieticket.util.DatabaseConnection.getConnection()) { return !c.isClosed(); }
+                }, valid -> {
+                    if (!valid && !busy && loginFrame.isShowing()) loginFrame.showError("Database unavailable. Retry login.");
+                }, failure -> {
+                    if (!busy && loginFrame.isShowing()) loginFrame.showError("Database unavailable. Retry login.");
+                });
+            } catch (RuntimeException failure) {
+                JOptionPane.showMessageDialog(null, "Could not open sign in.", "CineBook", JOptionPane.ERROR_MESSAGE);
             }
         });
     }
@@ -53,7 +62,15 @@ public class AuthenticationController {
     private void initLoginListeners() {
         loginFrame.getLoginButton().addActionListener(e -> handleLogin());
 
-        loginFrame.getClearButton().addActionListener(e -> loginFrame.clearFields());
+        loginFrame.getClearButton().addActionListener(e -> {
+            cancel();
+            loginFrame.setLoading(false);
+            loginFrame.clearFields();
+        });
+        loginFrame.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosing(java.awt.event.WindowEvent e) { close(); }
+            @Override public void windowClosed(java.awt.event.WindowEvent e) { close(); }
+        });
 
         loginFrame.getRegisterButton().addActionListener(e -> {
             loginFrame.setVisible(false);
@@ -87,6 +104,7 @@ public class AuthenticationController {
     }
 
     private void handleLogin() {
+        if (busy || !loginFrame.isShowing()) return;
         String username = loginFrame.getUsernameField().getText().trim();
         String password = new String(loginFrame.getPasswordField().getPassword()).trim();
 
@@ -101,82 +119,99 @@ public class AuthenticationController {
         }
 
         loginFrame.setLoading(true);
-
-        // Run authentication in background to avoid blocking the UI
-        SwingWorker<Void, Void> worker = new SwingWorker<>() {
-            @Override
-            protected Void doInBackground() throws Exception {
-                // Apply delay if user is rate-limited
-                AtomicInteger counter = failedAttempts.getOrDefault(username, new AtomicInteger(0));
-                if (counter.get() >= MAX_FAILED_ATTEMPTS) {
-                    Thread.sleep(LOCKOUT_DELAY_MS);
-                }
-                Thread.sleep(400); // brief animation delay
-                return null;
+        authenticate(username, password, result -> {
+            if (!loginFrame.isShowing()) return;
+            User user = result.user();
+            if (user == null) {
+                AuditService.logLogin(result.id(), "UNKNOWN", AuditService.LOGIN_FAILED,
+                        result.id()==0 ? "Failed login attempt for unknown user" : "Failed login attempt for '" + username + "'");
+                loginFrame.showError("Invalid email or password.");
+                return;
             }
+            UserSession.getInstance().startSession(user);
+            AuditService.logLogin(user.getUserId(), user.getRole(), AuditService.LOGIN_SUCCESS,
+                    "User '" + username + "' logged in");
+            loginFrame.showSuccess(() -> openDashboard(user));
+        }, error -> {
+            if (loginFrame.isShowing()) loginFrame.showError("Cannot sign in. Check MySQL and retry.");
+        });
+    }
 
-            @Override
-            protected void done() {
-                try {
-                    Optional<User> userOpt = userDAO.findByUsername(username);
-                    if (userOpt.isPresent()) {
-                        User user = userOpt.get();
-                        boolean passwordMatches = checkPassword(password, user.getPassword());
+    record Result(int id, User user) {}
 
-                        if (passwordMatches) {
-                            // Reset failed counter on success
-                            failedAttempts.remove(username);
-
-                            // Start session (password NOT stored in session)
-                            UserSession.getInstance().startSession(user);
-
-                            // Log successful login
-                            AuditService.logLogin(user.getUserId(), user.getRole(),
-                                AuditService.LOGIN_SUCCESS, "User '" + username + "' logged in");
-
-                            String role = user.getRole().toUpperCase();
-                            if ("ADMIN".equals(role) || "USER".equals(role)) {
-                                loginFrame.showSuccess(() -> {
-                                    loginFrame.setVisible(false);
-                                    loginFrame.clearFields();
-                                    if ("ADMIN".equals(role)) {
-                                        AdminDashboardFrame adminFrame = new AdminDashboardFrame();
-                                        AdminDashboardController adminController = new AdminDashboardController(adminFrame);
-                                        adminFrame.setVisible(true);
-                                    } else {
-                                        UserDashboardFrame userFrame = new UserDashboardFrame();
-                                        UserDashboardController userController = new UserDashboardController(userFrame);
-                                        userFrame.setVisible(true);
-                                    }
-                                });
-                            } else {
-                                loginFrame.showError("Invalid email or password.");
-                            }
-                        } else {
-                            // Increment failed counter
-                            failedAttempts.computeIfAbsent(username, k -> new AtomicInteger(0)).incrementAndGet();
-                            // Log failed attempt (use 0 userId for unknown)
-                            AuditService.logLogin(userOpt.map(User::getUserId).orElse(0),
-                                userOpt.map(User::getRole).orElse("UNKNOWN"),
-                                AuditService.LOGIN_FAILED,
-                                "Failed login attempt for '" + username + "'");
-                            loginFrame.showError("Invalid email or password.");
-                        }
-                    } else {
-                        failedAttempts.computeIfAbsent(username, k -> new AtomicInteger(0)).incrementAndGet();
-                        AuditService.logLogin(0, "UNKNOWN", AuditService.LOGIN_FAILED,
-                            "Failed login attempt for unknown user '" + username + "'");
-                        loginFrame.showError("Invalid email or password.");
-                    }
-                } catch (Exception ex) {
-                    loginFrame.showError("Database Error.");
-                    ex.printStackTrace();
-                } finally {
-                    loginFrame.setLoading(false);
-                }
-            }
+    // Only the EDT owns the attempt generation and is allowed to publish a session.
+    void authenticate(String username, String password, Consumer<Result> finish, Consumer<Throwable> fail) {
+        if (closed || busy) return;
+        busy = true;
+        long attempt = ++generation;
+        Runnable submit = () -> {
+            if (attempt != generation) return;
+            pending = tasks.submit(() -> {
+                var found = userDAO.authenticateLookup(username);
+                if (found.isEmpty()) return new Result(0, null);
+                User user = found.get();
+                boolean passwordMatches = checkPassword(password, user.getPassword());
+                boolean permitted = "USER".equalsIgnoreCase(user.getRole()) || "ADMIN".equalsIgnoreCase(user.getRole());
+                return new Result(user.getUserId(), passwordMatches && permitted
+                        ? new User(user.getUserId(), user.getUsername(), null, user.getRole()) : null);
+            }, result -> {
+                if (attempt != generation) return;
+                pending = null;
+                busy = false;
+                if (result.user() == null) failedAttempts.computeIfAbsent(username, k -> new AtomicInteger()).incrementAndGet();
+                else failedAttempts.remove(username);
+                finish.accept(result);
+            }, error -> {
+                if (attempt != generation) return;
+                pending = null;
+                busy = false;
+                fail.accept(error);
+            });
         };
-        worker.execute();
+        AtomicInteger counter = failedAttempts.get(username);
+        if (counter != null && counter.get() >= MAX_FAILED_ATTEMPTS) {
+            cooldown = new Timer(LOCKOUT_DELAY_MS, e -> { cooldown = null; submit.run(); });
+            cooldown.setRepeats(false);
+            cooldown.start();
+        } else submit.run();
+    }
+
+    void cancel() {
+        generation++;
+        if (cooldown != null) cooldown.stop();
+        cooldown = null;
+        if (pending != null) pending.cancel(true);
+        pending = null;
+        busy = false;
+    }
+
+    void close() {
+        closed = true;
+        cancel();
+        tasks.close();
+    }
+
+    private void openDashboard(User user) {
+        JFrame dashboard = null;
+        try {
+            if ("ADMIN".equalsIgnoreCase(user.getRole())) {
+                var admin = new AdminDashboardFrame();
+                dashboard = admin;
+                new AdminDashboardController(admin);
+            } else {
+                var customer = new UserDashboardFrame();
+                dashboard = customer;
+                new UserDashboardController(customer);
+            }
+            dashboard.setVisible(true);
+            loginFrame.clearFields();
+            loginFrame.dispose();
+            if (registerFrame != null) registerFrame.dispose();
+        } catch (RuntimeException failure) {
+            if (dashboard != null) dashboard.dispose();
+            UserSession.getInstance().clearSession();
+            loginFrame.showError("Dashboard unavailable. Please retry.");
+        }
     }
 
     /**
@@ -220,48 +255,34 @@ public class AuthenticationController {
             return;
         }
 
-        try {
-            // Check username uniqueness
-            Optional<User> userOpt = userDAO.findByUsername(username);
-            if (userOpt.isPresent()) {
-                JOptionPane.showMessageDialog(registerFrame, "Username already exists.",
+        registerFrame.getRegisterButton().setEnabled(false);
+        registerFrame.getBackButton().setEnabled(false);
+        tasks.submit(() -> {
+            if (userDAO.authenticateLookup(username).isPresent()) return 0;
+            int id = userDAO.createUser(new User(0, username, PasswordUtil.hashPassword(password), "USER"));
+            if (id > 0) AuditService.logLogin(id, "USER", AuditService.USER_CREATED,
+                    "New user registered: '" + username + "'");
+            return id;
+        }, id -> {
+            registrationFinished();
+            if (id <= 0) {
+                JOptionPane.showMessageDialog(registerFrame, id == 0 ? "Username already exists." : "Registration failed.",
                         "Registration Failed", JOptionPane.ERROR_MESSAGE);
                 return;
             }
-
-            // Hash the password using BCrypt for new accounts
-            String hashedPassword = PasswordUtil.hashPassword(password);
-            User newUser = new User(0, username, hashedPassword, "USER");
-            int userId = userDAO.createUser(newUser);
-            if (userId > 0) {
-                AuditService.logLogin(userId, "USER", AuditService.USER_CREATED,
-                    "New user registered: '" + username + "'");
-                JOptionPane.showMessageDialog(registerFrame, "Registration successful. Please login.",
-                        "Success", JOptionPane.INFORMATION_MESSAGE);
-                registerFrame.setVisible(false);
-                loginFrame.setVisible(true);
-            } else {
-                JOptionPane.showMessageDialog(registerFrame, "Registration failed. Please try again.",
-                        "Error", JOptionPane.ERROR_MESSAGE);
-            }
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(registerFrame,
-                    "Unable to connect to the database.\nPlease check that MySQL Server is running.",
-                    "Database Error", JOptionPane.ERROR_MESSAGE);
-            ex.printStackTrace();
-        }
+            JOptionPane.showMessageDialog(registerFrame, "Registration successful. Please login.");
+            registerFrame.clearFields();
+            registerFrame.setVisible(false);
+            loginFrame.setVisible(true);
+        }, failure -> {
+            registrationFinished();
+            JOptionPane.showMessageDialog(registerFrame, "Check the database connection and retry.",
+                    "Registration failed", JOptionPane.ERROR_MESSAGE);
+        });
     }
 
-    private void handleLogout(JFrame currentDashboard) {
-        int confirm = JOptionPane.showConfirmDialog(currentDashboard,
-                "Are you sure you want to logout?",
-                "Logout Confirmation", JOptionPane.YES_NO_OPTION);
-
-        if (confirm == JOptionPane.YES_OPTION) {
-            UserSession.getInstance().clearSession();
-            currentDashboard.setVisible(false);
-            currentDashboard.dispose();
-            loginFrame.setVisible(true);
-        }
+    private void registrationFinished() {
+        registerFrame.getRegisterButton().setEnabled(true);
+        registerFrame.getBackButton().setEnabled(true);
     }
 }

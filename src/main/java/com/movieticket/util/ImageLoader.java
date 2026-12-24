@@ -7,8 +7,11 @@ import java.io.File;
 import java.net.URL;
 import java.net.URLConnection;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.*;
+import java.util.LinkedHashMap;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javax.swing.SwingUtilities;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.security.MessageDigest;
@@ -21,22 +24,63 @@ import java.security.MessageDigest;
  */
 public class ImageLoader {
 
-    private static final Map<String, Image> imageCache = new ConcurrentHashMap<>();
-    private static final Map<String, CompletableFuture<Image>> inFlightRequests = new ConcurrentHashMap<>();
-    private static final String CACHE_DIR = "cache/posters/";
+    // Keep scaled and full-size images under the same memory budget.
+    private static final Map<String, Image> imageCache = new LinkedHashMap<>(64,.75f,true);
+    private static final long PIXEL_LIMIT = 8L * 1024 * 1024;
+    private static long pixels;
+    private static final Semaphore downloads = new Semaphore(4);
+    private static final ThreadPoolExecutor posters = new ThreadPoolExecutor(3,3,20,TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(48),Thread.ofPlatform().daemon().name("cinebook-poster-",0).factory());
 
-    private static final int CONNECT_TIMEOUT_MS = 8_000;
-    private static final int READ_TIMEOUT_MS = 10_000;
+    private static long size(Image i) { return i == null ? 0 : (long)i.getWidth(null)*i.getHeight(null); }
 
-    static {
-        try {
-            Files.createDirectories(Paths.get(CACHE_DIR));
-        } catch (Exception e) {
-            System.err.println("[ImageLoader] Failed to create cache directory: " + e.getMessage());
+    private static synchronized void remember(String key, Image image) {
+        if (size(image) > PIXEL_LIMIT) return;
+        pixels += size(image) - size(imageCache.put(key,image));
+        while (pixels > PIXEL_LIMIT || imageCache.size() > 128) {
+            var oldest = imageCache.keySet().iterator().next();
+            pixels -= size(imageCache.remove(oldest));
         }
     }
 
+    public static Future<?> request(Supplier<Image> work, Consumer<Image> ready) {
+        try {
+            return posters.submit(() -> {
+                Image result;
+                try { result = work.get(); }
+                catch (RuntimeException unavailable) { result = null; }
+                Image value = result;
+                if (!Thread.currentThread().isInterrupted()) SwingUtilities.invokeLater(() -> ready.accept(value));
+            });
+        } catch (RejectedExecutionException busy) {
+            SwingUtilities.invokeLater(() -> ready.accept(null));
+            return null;
+        }
+    }
+
+    public static void shutdown() {
+        posters.shutdownNow();
+        clearCache();
+    }
+    private static final Map<String, CompletableFuture<Image>> inFlightRequests = new ConcurrentHashMap<>();
+    private static final String CACHE_DIR = "cache/posters/";
+
+    private static final int CONNECT_TIMEOUT_MS = 3_000;
+    private static final int READ_TIMEOUT_MS = 5_000;
+
+    static {
+        posters.allowCoreThreadTimeOut(true);
+    }
+
     public static Image loadImage(String urlStr, int width, int height) {
+        return loadImage(urlStr,width,height,URL::openConnection);
+    }
+
+    @FunctionalInterface interface Transport {
+        URLConnection open(URL url) throws java.io.IOException;
+    }
+
+    static Image loadImage(String urlStr, int width, int height, Transport transport) {
         if (urlStr == null || urlStr.trim().isEmpty() || "N/A".equalsIgnoreCase(urlStr.trim())) {
             return null;
         }
@@ -45,7 +89,8 @@ public class ImageLoader {
         String cacheKey = generateCacheKey(key, width, height);
 
         // 1. Check in-memory cache
-        Image cached = imageCache.get(cacheKey);
+        Image cached;
+        synchronized (ImageLoader.class) { cached = imageCache.get(cacheKey); }
         if (cached != null) {
             return cached;
         }
@@ -55,20 +100,27 @@ public class ImageLoader {
         CompletableFuture<Image> existing = inFlightRequests.putIfAbsent(cacheKey, future);
         if (existing != null) {
             try {
-                return existing.get();
+                return existing.get(12, TimeUnit.SECONDS);
+            } catch (InterruptedException stop) {
+                Thread.currentThread().interrupt();
+                return null;
             } catch (Exception e) {
                 return null;
             }
         }
 
         try {
+            synchronized (ImageLoader.class) {
+                cached = imageCache.get(cacheKey);
+            }
+            if (cached != null) { future.complete(cached); return cached; }
             // 2. Check local disk cache
             File cachedFile = new File(CACHE_DIR, cacheKey + ".jpg");
             if (cachedFile.exists()) {
                 try {
                     BufferedImage img = ImageIO.read(cachedFile);
                     if (img != null) {
-                        imageCache.put(cacheKey, img);
+                        remember(cacheKey, img);
                         future.complete(img);
                         return img;
                     }
@@ -78,46 +130,60 @@ public class ImageLoader {
             }
 
             // 3. Download, scale, and cache
+            boolean acquired=false;
             try {
+                acquired=downloads.tryAcquire(5,TimeUnit.SECONDS);
+                if (!acquired) return null;
                 URL url = java.net.URI.create(key).toURL();
-                URLConnection conn = url.openConnection();
+                if (!url.getProtocol().equals("https") && !url.getProtocol().equals("http")) return null;
+                URLConnection conn = transport.open(url);
                 conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
                 conn.setReadTimeout(READ_TIMEOUT_MS);
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) CineBook/1.0");
-                conn.connect();
-
-                BufferedImage originalImg = ImageIO.read(conn.getInputStream());
+                conn.setRequestProperty("User-Agent", "CineBook/1.0");
+                BufferedImage originalImg;
+                try (var input = conn.getInputStream()) {
+                    originalImg = ImageIO.read(input);
+                }
                 if (originalImg != null) {
                     BufferedImage finalImg = originalImg;
-                    
-                    // Scale if dimensions provided
                     if (width > 0 && height > 0) {
-                        Image scaled = originalImg.getScaledInstance(width, height, Image.SCALE_SMOOTH);
-                        finalImg = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
-                        java.awt.Graphics2D g2d = finalImg.createGraphics();
-                        g2d.drawImage(scaled, 0, 0, null);
-                        g2d.dispose();
+                        double ratio = Math.min((double)width/originalImg.getWidth(),(double)height/originalImg.getHeight());
+                        int w = Math.max(1,(int)Math.round(originalImg.getWidth()*ratio));
+                        int h = Math.max(1,(int)Math.round(originalImg.getHeight()*ratio));
+                        finalImg = new BufferedImage(w,h,BufferedImage.TYPE_INT_RGB);
+                        var g2d = finalImg.createGraphics();
+                        try {
+                            g2d.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,
+                                    java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                            g2d.drawImage(originalImg,0,0,w,h,null);
+                        } finally { g2d.dispose(); }
                     }
 
                     // Save to disk
                     try {
+                        Files.createDirectories(Paths.get(CACHE_DIR));
                         ImageIO.write(finalImg, "jpg", cachedFile);
                     } catch (Exception e) {
                         System.err.println("[ImageLoader] Failed to write cache file: " + e.getMessage());
                     }
 
                     // Save to memory
-                    imageCache.put(cacheKey, finalImg);
+                    remember(cacheKey, finalImg);
                     future.complete(finalImg);
                     return finalImg;
                 }
-            } catch (Exception e) {
-                System.err.println("[ImageLoader] Failed to load poster from URL: " + e.getMessage());
+            } catch (InterruptedException cancelled) {
+                Thread.currentThread().interrupt();
+            } catch (Exception unavailable) {
+                // A missing poster is represented by the card placeholder.
+            } finally {
+                if (acquired) downloads.release();
             }
             future.complete(null);
             return null;
         } finally {
-            inFlightRequests.remove(cacheKey);
+            future.complete(null);
+            inFlightRequests.remove(cacheKey, future);
         }
     }
 
@@ -127,7 +193,10 @@ public class ImageLoader {
 
     public static Image loadTmdbImage(String posterPath, String size, int targetWidth, int targetHeight) {
         if (posterPath == null || posterPath.isBlank()) return null;
-        String fullUrl = TmdbConfig.getInstance().buildImageUrl(posterPath, size);
+        // Public poster URLs work independently of the authenticated metadata API.
+        String base = System.getenv("TMDB_IMAGE_BASE_URL");
+        if (base == null || base.isBlank()) base = TmdbConfig.DEFAULT_IMAGE_URL;
+        String fullUrl = base + size + (posterPath.startsWith("/") ? posterPath : "/" + posterPath);
         return loadImage(fullUrl, targetWidth, targetHeight);
     }
 
@@ -171,14 +240,15 @@ public class ImageLoader {
         }
     }
 
-    public static void evict(String urlStr) {
+    public static synchronized void evict(String urlStr) {
         if (urlStr != null) {
             String keyRaw = generateCacheKey(urlStr.trim(), -1, -1);
-            imageCache.remove(keyRaw);
+            pixels -= size(imageCache.remove(keyRaw));
         }
     }
 
-    public static void clearCache() {
+    public static synchronized void clearCache() {
+        pixels = 0;
         imageCache.clear();
     }
 }

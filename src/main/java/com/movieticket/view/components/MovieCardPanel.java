@@ -109,8 +109,11 @@ public class MovieCardPanel extends GlassCardPanel {
         infoPanel.setBorder(new EmptyBorder(10, 0, 0, 0));
 
         String rawTitle = (movie != null && movie.getTitle() != null) ? movie.getTitle() : "Untitled";
-        String safeTitle = rawTitle.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-        titleLabel = new JLabel("<html><div style='text-align: center; width: 100%;'>" + safeTitle + "</div></html>");
+        titleLabel = new JLabel();
+        titleLabel.putClientProperty("html.disable",Boolean.TRUE);
+        titleLabel.setText(rawTitle);
+        titleLabel.setToolTipText(rawTitle);
+        titleLabel.setHorizontalAlignment(SwingConstants.CENTER);
         titleLabel.setFont(ThemeManager.getFont(Font.BOLD, 15));
         titleLabel.setForeground(CineBookTheme.TEXT_PRIMARY);
         titleLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -128,19 +131,13 @@ public class MovieCardPanel extends GlassCardPanel {
             genreText = genreText.substring(0, 14) + "…";
         }
         
-        String subtitleText;
-        if (isUpcoming) {
-            if (movie != null && movie.getReleaseDate() != null) {
-                subtitleText = "<html><div style='text-align: center; color: #38bdf8;'><b>Releases: " + movie.getReleaseDate().toString() + "</b></div></html>";
-            } else {
-                subtitleText = "<html><div style='text-align: center; color: #38bdf8;'><b>Release Date TBA</b></div></html>";
-            }
-        } else {
-            String star = ratingText.isEmpty() ? "" : "<b>★ " + ratingText + "</b> &nbsp;•&nbsp; ";
-            subtitleText = "<html><div style='text-align: center;'>" + star + genreText + "</div></html>";
-        }
-
-        subtitleLabel = new JLabel(subtitleText);
+        String subtitleText = isUpcoming
+                ? (movie.getReleaseDate()==null ? "Release Date TBA" : "Releases: " + movie.getReleaseDate())
+                : (ratingText.isEmpty() ? "" : ratingText + "/10  •  ") + genreText;
+        subtitleLabel = new JLabel();
+        subtitleLabel.putClientProperty("html.disable",Boolean.TRUE);
+        subtitleLabel.setText(subtitleText);
+        subtitleLabel.setHorizontalAlignment(SwingConstants.CENTER);
         subtitleLabel.setFont(new Font("Segoe UI", Font.PLAIN, 12));
         subtitleLabel.setForeground(isUpcoming ? CineBookTheme.ACCENT_CYAN : CineBookTheme.ACCENT_GOLD);
         subtitleLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -210,7 +207,7 @@ public class MovieCardPanel extends GlassCardPanel {
             }
         });
 
-        loadPosterAsync();
+
     }
     
     public void setOnBookAction(Runnable action) { this.onBookAction = action; }
@@ -221,30 +218,36 @@ public class MovieCardPanel extends GlassCardPanel {
         return bookButton;
     }
 
+    private java.util.concurrent.Future<?> request;
+    private boolean started, posterLoaded;
+
+    // Swing paints only visible cards. Offscreen sections consume no download slots.
+    @Override protected void paintComponent(Graphics g) {
+        super.paintComponent(g);
+        if (!started && isShowing()) {
+            started = true;
+            SwingUtilities.invokeLater(this::loadPosterAsync);
+        }
+    }
+
     private void loadPosterAsync() {
-        SwingWorker<Image, Void> worker = new SwingWorker<>() {
-            @Override
-            protected Image doInBackground() {
-                // Request a larger high-res poster from TMDB. 
-                // "w342" is TMDB standard size. Dimensions: 342 width, ~513 height
-                return ImageLoader.loadMoviePoster(movie, "w342", 342, 513);
-            }
-            @Override
-            protected void done() {
-                try {
-                    Image scaled = get();
+        if (!isShowing()) { started = false; return; }
+        request = ImageLoader.request(() -> ImageLoader.loadMoviePoster(movie, "w342", 342, 513),
+                scaled -> {
+                    if (!isDisplayable()) return;
                     if (scaled != null) {
+                        posterLoaded = true;
                         posterLabel.setIcon(new ImageIcon(scaled));
                         posterLabel.setText("");
-                    } else {
-                        posterLabel.setText("No Poster");
-                    }
-                } catch (Exception ex) {
-                    posterLabel.setText("No Poster");
-                }
-            }
-        };
-        worker.execute();
+                    } else posterLabel.setText("No Poster");
+                });
+    }
+
+    @Override public void removeNotify() {
+        if (request != null) request.cancel(true);
+        request = null;
+        started = posterLoaded;
+        super.removeNotify();
     }
     
     @Override
